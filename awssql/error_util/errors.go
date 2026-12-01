@@ -33,7 +33,7 @@ const (
 	UnavailableHostErrorType              AwsWrapperErrorType = 6
 	DsnParsingErrorType                   AwsWrapperErrorType = 7
 	TimeoutErrorType                      AwsWrapperErrorType = 8
-	ConnectionLifetimeClosedErrorType     AwsWrapperErrorType = 9
+	ConnectionLifetimeExpiredErrorType    AwsWrapperErrorType = 9
 	ConnectionLifetimeFailedErrorType     AwsWrapperErrorType = 10
 	ConnectionLifetimeSuccessErrorType    AwsWrapperErrorType = 11
 	FailoverSuccessErrorType              AwsWrapperErrorType = 300
@@ -71,6 +71,23 @@ func IsType(err error, errorType AwsWrapperErrorType) bool {
 
 func (a *AwsWrapperError) IsFailoverErrorType() bool {
 	return a.ErrorType >= 300
+}
+
+// IsConnectionLifetimeErrorType reports whether the error is one of the three outcomes of the connection lifetime
+// plugin: expired, reconnect succeeded or reconnect failed.
+func (a *AwsWrapperError) IsConnectionLifetimeErrorType() bool {
+	switch a.ErrorType {
+	case ConnectionLifetimeExpiredErrorType, ConnectionLifetimeSuccessErrorType, ConnectionLifetimeFailedErrorType:
+		return true
+	}
+	return false
+}
+
+// IsConnectionLifetimeError reports whether err, or an error it wraps, was returned by the connection lifetime plugin,
+// so a caller can handle all of its outcomes with one check.
+func IsConnectionLifetimeError(err error) bool {
+	var awsWrapperError *AwsWrapperError
+	return errors.As(err, &awsWrapperError) && awsWrapperError.IsConnectionLifetimeErrorType()
 }
 
 func NewGenericAwsWrapperError(message string) *AwsWrapperError {
@@ -127,19 +144,22 @@ var ConnectionLifetimeSuccessError = &AwsWrapperError{
 	Message:   GetMessage("ConnectionLifetimePlugin.connectionChanged"),
 	ErrorType: ConnectionLifetimeSuccessErrorType}
 
-// NewConnectionLifetimeClosedError reports a connection closed because it reached its maximum lifetime.
-// It wraps driver.ErrBadConn because the pending call was not sent, so database/sql discards the connection and
-// retries on another one. closeErr, when not nil, is the error returned while closing the physical connection.
-func NewConnectionLifetimeClosedError(closeErr error) *AwsWrapperError {
+// NewConnectionLifetimeExpiredError reports a connection closed because it reached its maximum lifetime. The
+// connection is permanently unusable. It wraps driver.ErrBadConn because the pending call was not sent, so
+// database/sql discards the connection and retries on another one. closeErr, when not nil, is the error returned while
+// closing the physical connection.
+func NewConnectionLifetimeExpiredError(closeErr error) *AwsWrapperError {
 	return &AwsWrapperError{
 		Message:   GetMessage("ConnectionLifetimePlugin.connectionClosed"),
-		ErrorType: ConnectionLifetimeClosedErrorType,
+		ErrorType: ConnectionLifetimeExpiredErrorType,
 		Cause:     errors.Join(driver.ErrBadConn, closeErr),
 	}
 }
 
-// NewConnectionLifetimeFailedError reports that replacing an expired physical connection failed. It wraps
-// driver.ErrBadConn for the same reason as NewConnectionLifetimeClosedError, together with the reconnect error.
+// NewConnectionLifetimeFailedError reports that replacing an expired physical connection failed. The pending call was
+// not sent. It wraps driver.ErrBadConn together with the reconnect error, so database/sql discards the connection
+// instead of reusing it; a caller holding the driver.Conn directly can keep it, and the next call retries the
+// reconnect.
 func NewConnectionLifetimeFailedError(reconnectErr error) *AwsWrapperError {
 	return &AwsWrapperError{
 		Message:   GetMessage("ConnectionLifetimePlugin.unableToReconnect", reconnectErr.Error()),

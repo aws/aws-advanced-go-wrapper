@@ -48,7 +48,10 @@ type connectionLifetimeFixture struct {
 	closed        map[driver.Conn]bool
 	originalHost  *host_info_util.HostInfo
 	movedHost     *host_info_util.HostInfo
-	// Calls in order: "close" from a connection set up with expectClose, "evict" from the connection provider.
+	// The properties the plugin was created with.
+	props *utils.RWMap[string, string]
+	// Calls in order: "close" from a connection set up with expectClose, "evict" from the connection provider,
+	// "install" from a SetCurrentConnection set up with expectReconnect.
 	events  []string
 	evicted []driver.Conn
 }
@@ -104,8 +107,13 @@ func (f *connectionLifetimeFixture) newPlugin(lifetimeMs string, action string) 
 	if action != "" {
 		props.Put(property_util.CONNECTION_LIFETIME_ACTION.Name, action)
 	}
+	return f.newPluginWithProps(props)
+}
+
+func (f *connectionLifetimeFixture) newPluginWithProps(props *utils.RWMap[string, string]) *plugins.ConnectionLifetimePlugin {
 	plugin, err := plugins.NewConnectionLifetimePlugin(f.container, props, plugins.WithConnectionLifetimeClock(f.now))
 	require.NoError(f.t, err)
+	f.props = props
 	return plugin
 }
 
@@ -128,16 +136,20 @@ func (f *connectionLifetimeFixture) switchTo(plugin *plugins.ConnectionLifetimeP
 }
 
 // expectReconnect makes the plugin service return replacement for a reconnect to the original host and install it.
+// The reconnect must pass the properties the plugin was created with.
 func (f *connectionLifetimeFixture) expectReconnect(plugin *plugins.ConnectionLifetimePlugin, replacement driver.Conn) *gomock.Call {
+	pluginProps := f.props
 	f.pluginService.EXPECT().SetCurrentConnection(replacement, f.originalHost, gomock.Any()).
 		DoAndReturn(func(conn driver.Conn, _ *host_info_util.HostInfo, pluginToSkip driver_infrastructure.ConnectionPlugin) error {
 			assert.Same(f.t, plugin, pluginToSkip)
+			f.events = append(f.events, "install")
 			f.current = conn
 			return nil
 		})
 	return f.pluginService.EXPECT().Connect(f.originalHost, gomock.Any(), gomock.Any()).
-		DoAndReturn(func(_ *host_info_util.HostInfo, _ *utils.RWMap[string, string], pluginToSkip driver_infrastructure.ConnectionPlugin) (driver.Conn, error) {
+		DoAndReturn(func(_ *host_info_util.HostInfo, props *utils.RWMap[string, string], pluginToSkip driver_infrastructure.ConnectionPlugin) (driver.Conn, error) {
 			assert.Same(f.t, plugin, pluginToSkip)
+			assert.Same(f.t, pluginProps, props)
 			return replacement, nil
 		})
 }
@@ -222,18 +234,51 @@ func TestConnectionLifetimePlugin_SubscribesOnlyToNetworkAndLifecycleHooks(t *te
 	f := newConnectionLifetimeFixture(t)
 	subscribed := f.newPlugin("100", "close").GetSubscribedMethods()
 
-	for _, method := range []string{
-		plugin_helpers.CONNECT_METHOD, plugin_helpers.NOTIFY_CONNECTION_CHANGED_METHOD,
-		utils.CONN_QUERY_CONTEXT, utils.CONN_EXEC_CONTEXT, utils.CONN_PREPARE_CONTEXT, utils.CONN_PING, utils.CONN_RESET_SESSION,
-		utils.CONN_BEGIN, utils.CONN_BEGIN_TX, utils.STMT_EXEC_CONTEXT, utils.TX_COMMIT, utils.TX_ROLLBACK, utils.ROWS_NEXT,
-	} {
-		assert.Contains(t, subscribed, method)
-	}
-	for _, method := range []string{
-		plugin_helpers.FORCE_CONNECT_METHOD, plugin_helpers.INIT_HOST_PROVIDER_METHOD, plugin_helpers.ALL_METHODS,
-		utils.CONN_CLOSE, utils.CONN_IS_VALID, utils.STMT_CLOSE, utils.ROWS_CLOSE, utils.STMT_NUM_INPUT, utils.CONN_CHECK_NAMED_VALUE,
-	} {
-		assert.NotContains(t, subscribed, method)
+	assert.ElementsMatch(t, []string{
+		plugin_helpers.CONNECT_METHOD,
+		plugin_helpers.NOTIFY_CONNECTION_CHANGED_METHOD,
+		utils.CONN_PREPARE,
+		utils.CONN_PREPARE_CONTEXT,
+		utils.CONN_QUERY_CONTEXT,
+		utils.CONN_EXEC_CONTEXT,
+		utils.CONN_PING,
+		utils.CONN_RESET_SESSION,
+		utils.CONN_BEGIN,
+		utils.CONN_BEGIN_TX,
+		utils.STMT_EXEC,
+		utils.STMT_EXEC_CONTEXT,
+		utils.STMT_QUERY,
+		utils.STMT_QUERY_CONTEXT,
+		utils.TX_COMMIT,
+		utils.TX_ROLLBACK,
+		utils.ROWS_NEXT,
+		utils.ROWS_HAS_NEXT_RESULT_SET,
+		utils.ROWS_NEXT_RESULT_SET,
+	}, subscribed)
+}
+
+func TestConnectionLifetimePlugin_ValidLifetimeIsParsed(t *testing.T) {
+	for _, tc := range []struct {
+		value      string
+		lifetimeMs int
+	}{{"1", 1}, {"250", 250}, {" 300000 ", 300000}} {
+		t.Run(tc.value, func(t *testing.T) {
+			f := newConnectionLifetimeFixture(t)
+			plugin := f.newPlugin(tc.value, "close")
+			conn := f.newConn()
+			f.initializeConnection(plugin, conn, 0)
+
+			f.setMillis(tc.lifetimeMs - 1)
+			called, err := executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
+			assert.NoError(t, err)
+			assert.True(t, called)
+
+			conn.EXPECT().Close().Return(nil)
+			f.setMillis(tc.lifetimeMs)
+			called, err = executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
+			assert.False(t, called)
+			assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeExpiredErrorType))
+		})
 	}
 }
 
@@ -252,7 +297,7 @@ func TestConnectionLifetimePlugin_CallBeforeExpirationRunsAndBoundaryIsInclusive
 	f.setMillis(100)
 	called, err = executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
 	assert.False(t, called)
-	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeClosedErrorType))
+	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeExpiredErrorType))
 }
 
 func TestConnectionLifetimePlugin_CloseActionClosesBeforeFailingAndStaysTerminal(t *testing.T) {
@@ -265,7 +310,7 @@ func TestConnectionLifetimePlugin_CloseActionClosesBeforeFailingAndStaysTerminal
 
 	called, err := executeLifetime(plugin, utils.STMT_EXEC_CONTEXT)
 	assert.False(t, called)
-	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeClosedErrorType))
+	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeExpiredErrorType))
 	assert.ErrorIs(t, err, driver.ErrBadConn)
 	assert.Equal(t, error_util.GetMessage("ConnectionLifetimePlugin.connectionClosed"), err.Error())
 	// Evicting first keeps a pooled connection out of the idle list, where another caller could take it.
@@ -276,7 +321,7 @@ func TestConnectionLifetimePlugin_CloseActionClosesBeforeFailingAndStaysTerminal
 	f.setMillis(0)
 	called, err = executeLifetime(plugin, utils.CONN_PING)
 	assert.False(t, called)
-	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeClosedErrorType))
+	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeExpiredErrorType))
 	assert.ErrorIs(t, err, driver.ErrBadConn)
 	assert.Len(t, f.evicted, 1)
 }
@@ -292,7 +337,7 @@ func TestConnectionLifetimePlugin_CloseActionKeepsCloseErrorAsCause(t *testing.T
 
 	_, err := executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
 
-	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeClosedErrorType))
+	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeExpiredErrorType))
 	assert.ErrorIs(t, err, closeErr)
 	assert.ErrorIs(t, err, driver.ErrBadConn)
 }
@@ -307,7 +352,7 @@ func TestConnectionLifetimePlugin_ActionIsCaseInsensitiveAndTrimmed(t *testing.T
 
 	_, err := executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
 
-	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeClosedErrorType))
+	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeExpiredErrorType))
 }
 
 func TestConnectionLifetimePlugin_UncheckedMethodsIgnoreExpirationAndTerminalState(t *testing.T) {
@@ -344,7 +389,7 @@ func TestConnectionLifetimePlugin_BeginIsChecked(t *testing.T) {
 	called, err := executeLifetime(plugin, utils.CONN_BEGIN_TX)
 
 	assert.False(t, called)
-	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeClosedErrorType))
+	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeExpiredErrorType))
 }
 
 func TestConnectionLifetimePlugin_ConnectTimestampIsKeptThroughInitialNotification(t *testing.T) {
@@ -465,7 +510,110 @@ func TestConnectionLifetimePlugin_DefaultReconnectUsesOriginalHostAndSkipsPendin
 	assert.False(t, error_util.IsType(err, error_util.FailoverSuccessErrorType))
 	assert.NotErrorIs(t, err, error_util.FailoverSuccessError)
 	assert.NotErrorIs(t, err, driver.ErrBadConn)
+	assert.True(t, error_util.IsConnectionLifetimeError(err))
 	assert.Same(t, replacement, f.current)
+	// The plugin service closes the previous connection during installation, and a pooled connection closed before it
+	// is evicted would go back to its pool, where another caller could take it.
+	assert.Equal(t, []string{"evict", "install"}, f.events)
+	assert.Equal(t, []driver.Conn{original}, f.evicted)
+}
+
+func TestConnectionLifetimePlugin_ReconnectPassesFullOriginalProperties(t *testing.T) {
+	f := newConnectionLifetimeFixture(t)
+	props := MakeMapFromKeysAndVals(
+		property_util.CONNECTION_LIFETIME_MS.Name, "100",
+		property_util.USER.Name, "<username>",
+		property_util.PASSWORD.Name, "<password>",
+		property_util.PLUGINS.Name, "connectionLifetime,iam")
+	expected := props.GetAllEntries()
+	plugin := f.newPluginWithProps(props)
+	original := f.newConn()
+	replacement := f.newConn()
+	f.initializeConnection(plugin, original, 0)
+	f.pluginService.EXPECT().Connect(f.originalHost, gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ *host_info_util.HostInfo, reconnectProps *utils.RWMap[string, string], _ driver_infrastructure.ConnectionPlugin) (driver.Conn, error) {
+			assert.Equal(t, expected, reconnectProps.GetAllEntries())
+			return replacement, nil
+		})
+	f.pluginService.EXPECT().SetCurrentConnection(replacement, f.originalHost, gomock.Any()).Return(nil)
+
+	f.setMillis(100)
+	_, err := executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
+
+	assert.ErrorIs(t, err, error_util.ConnectionLifetimeSuccessError)
+}
+
+// The plugin keeps the properties shared with the plugin chain by reference, so a reconnect sees values another plugin
+// set after the initial connection, such as a refreshed IAM token stored as the password.
+func TestConnectionLifetimePlugin_ReconnectUsesPropertiesUpdatedByAnotherPlugin(t *testing.T) {
+	f := newConnectionLifetimeFixture(t)
+	props := MakeMapFromKeysAndVals(
+		property_util.CONNECTION_LIFETIME_MS.Name, "100",
+		property_util.PASSWORD.Name, "<initial-token>")
+	plugin := f.newPluginWithProps(props)
+	original := f.newConn()
+	replacement := f.newConn()
+	f.initializeConnection(plugin, original, 0)
+	f.pluginService.EXPECT().Connect(f.originalHost, gomock.Any(), gomock.Any()).
+		DoAndReturn(func(_ *host_info_util.HostInfo, reconnectProps *utils.RWMap[string, string], _ driver_infrastructure.ConnectionPlugin) (driver.Conn, error) {
+			assert.Same(t, props, reconnectProps)
+			password, _ := reconnectProps.Get(property_util.PASSWORD.Name)
+			assert.Equal(t, "<refreshed-token>", password)
+			return replacement, nil
+		})
+	f.pluginService.EXPECT().SetCurrentConnection(replacement, f.originalHost, gomock.Any()).Return(nil)
+
+	f.setMillis(50)
+	props.Put(property_util.PASSWORD.Name, "<refreshed-token>")
+	f.setMillis(100)
+	_, err := executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
+
+	assert.ErrorIs(t, err, error_util.ConnectionLifetimeSuccessError)
+}
+
+func TestConnectionLifetimePlugin_ReconnectReturningPreviousConnectionDoesNotEvictIt(t *testing.T) {
+	f := newConnectionLifetimeFixture(t)
+	plugin := f.newPlugin("100", "reconnect")
+	original := f.newConn()
+	f.initializeConnection(plugin, original, 0)
+	// No Close expectation: closing the connection that is still current would fail the mock.
+	f.expectReconnect(plugin, original)
+
+	f.setMillis(100)
+	called, err := executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
+	assert.False(t, called)
+	assert.ErrorIs(t, err, error_util.ConnectionLifetimeSuccessError)
+	assert.Same(t, original, f.current)
+	assert.Empty(t, f.evicted)
+
+	// The timer was reset by the reconnect.
+	f.setMillis(199)
+	called, err = executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
+	assert.NoError(t, err)
+	assert.True(t, called)
+}
+
+func TestConnectionLifetimePlugin_FailedInstallationOfPreviousConnectionClosesNothing(t *testing.T) {
+	f := newConnectionLifetimeFixture(t)
+	plugin := f.newPlugin("100", "reconnect")
+	original := f.newConn()
+	f.initializeConnection(plugin, original, 0)
+	installErr := errors.New("install failed")
+	f.pluginService.EXPECT().Connect(f.originalHost, gomock.Any(), gomock.Any()).Return(original, nil)
+	f.pluginService.EXPECT().SetCurrentConnection(original, f.originalHost, gomock.Any()).Return(installErr)
+
+	f.setMillis(100)
+	_, err := executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
+	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeFailedErrorType))
+	assert.ErrorIs(t, err, installErr)
+	assert.Empty(t, f.evicted)
+
+	// The plugin is not terminal, so the next call tries the reconnect again.
+	connectErr := errors.New("connect failed")
+	f.pluginService.EXPECT().Connect(f.originalHost, gomock.Any(), gomock.Any()).Return(nil, connectErr)
+	_, err = executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
+	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeFailedErrorType))
+	assert.ErrorIs(t, err, connectErr)
 }
 
 func TestConnectionLifetimePlugin_ReconnectIgnoresHostsChosenAfterTheInitialConnect(t *testing.T) {
@@ -555,7 +703,9 @@ func TestConnectionLifetimePlugin_InstallationFailureClosesUnattachedReplacement
 	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeFailedErrorType))
 	assert.ErrorIs(t, err, installErr)
 	assert.Same(t, original, f.current)
-	assert.Empty(t, f.evicted)
+	// The expired connection was evicted before the installation was attempted. It stays usable and leaves its pool
+	// once it is closed.
+	assert.Equal(t, []driver.Conn{original}, f.evicted)
 
 	// The original connection keeps its timer and the plugin is not terminal.
 	failedAgain := errors.New("connect failed")
@@ -563,6 +713,27 @@ func TestConnectionLifetimePlugin_InstallationFailureClosesUnattachedReplacement
 	f.setMillis(150)
 	_, err = executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
 	assert.ErrorIs(t, err, failedAgain)
+}
+
+func TestConnectionLifetimePlugin_ReplacementCloseFailureDoesNotMaskInstallationError(t *testing.T) {
+	f := newConnectionLifetimeFixture(t)
+	plugin := f.newPlugin("100", "reconnect")
+	original := f.newConn()
+	replacement := f.newConn()
+	f.initializeConnection(plugin, original, 0)
+	installErr := errors.New("install failed")
+	closeErr := errors.New("replacement close failed")
+	f.pluginService.EXPECT().Connect(f.originalHost, gomock.Any(), gomock.Any()).Return(replacement, nil)
+	f.pluginService.EXPECT().SetCurrentConnection(replacement, f.originalHost, gomock.Any()).Return(installErr)
+	replacement.EXPECT().Close().Return(closeErr)
+
+	f.setMillis(100)
+	_, err := executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
+
+	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeFailedErrorType))
+	assert.ErrorIs(t, err, installErr)
+	assert.ErrorIs(t, err, closeErr)
+	assert.Contains(t, err.Error(), installErr.Error())
 }
 
 func TestConnectionLifetimePlugin_PartialInstallationClosesBothConnectionsAndIsTerminal(t *testing.T) {
@@ -579,20 +750,24 @@ func TestConnectionLifetimePlugin_PartialInstallationClosesBothConnectionsAndIsT
 			f.current = conn
 			return installErr
 		})
+	originalCloseErr := errors.New("original close failed")
 	replacement.EXPECT().Close().Return(replacementCloseErr)
-	original.EXPECT().Close().Return(nil)
+	original.EXPECT().Close().Return(originalCloseErr)
 
 	f.setMillis(100)
 	_, err := executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
 	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeFailedErrorType))
+	// Neither close failure replaces the installation error as the reported cause.
 	assert.ErrorIs(t, err, installErr)
 	assert.ErrorIs(t, err, replacementCloseErr)
-	// Only the expired connection is evicted; the new replacement may go back to its pool.
+	assert.ErrorIs(t, err, originalCloseErr)
+	assert.Contains(t, err.Error(), installErr.Error())
+	// Only the expired connection is evicted, once, before installation; the new replacement may go back to its pool.
 	assert.Equal(t, []driver.Conn{original}, f.evicted)
 
 	called, err := executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
 	assert.False(t, called)
-	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeClosedErrorType))
+	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeExpiredErrorType))
 }
 
 func TestConnectionLifetimePlugin_NilReplacementIsReconnectFailure(t *testing.T) {
@@ -664,7 +839,7 @@ func TestConnectionLifetimePlugin_TransactionDefersCloseThroughRollback(t *testi
 	conn.EXPECT().Close().Return(nil)
 	called, err := executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
 	assert.False(t, called)
-	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeClosedErrorType))
+	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeExpiredErrorType))
 }
 
 func TestConnectionLifetimePlugin_ClosedReplacedConnectionIsForgotten(t *testing.T) {
@@ -702,8 +877,9 @@ func TestConnectionLifetimePlugin_OpenReplacedConnectionKeepsItsCreationTime(t *
 	f.setMillis(100)
 	_, err := executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
 	require.ErrorIs(t, err, error_util.ConnectionLifetimeSuccessError)
-	// Another plugin kept it open for reuse, so it stays in its pool.
-	assert.Empty(t, f.evicted)
+	// It is evicted before installation even though another plugin keeps it open for reuse. Eviction leaves a
+	// checked-out connection usable; it only keeps the connection from going back to its pool once closed.
+	assert.Equal(t, []driver.Conn{original}, f.evicted)
 
 	// The original connection was preserved and is still open, so it is still expired when switched back to.
 	f.setMillis(150)
@@ -711,6 +887,7 @@ func TestConnectionLifetimePlugin_OpenReplacedConnectionKeepsItsCreationTime(t *
 	called, err := executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
 	assert.False(t, called)
 	assert.ErrorIs(t, err, error_util.ConnectionLifetimeSuccessError)
+	assert.Equal(t, []driver.Conn{original, original}, f.evicted)
 }
 
 func TestConnectionLifetimePlugin_ClosedConnectionsFromConnectAreForgotten(t *testing.T) {
@@ -772,4 +949,48 @@ func TestConnectionLifetimePlugin_ReconnectFailureDoesNotEvict(t *testing.T) {
 
 	assert.True(t, error_util.IsType(err, error_util.ConnectionLifetimeFailedErrorType))
 	assert.Empty(t, f.evicted)
+}
+
+func TestConnectionLifetimePlugin_ConnectionChangeForgetsClosedConnections(t *testing.T) {
+	f := newConnectionLifetimeFixture(t)
+	plugin := f.newPlugin("100", "close")
+	first := f.newConn()
+	second := f.newConn()
+	third := f.newConn()
+	f.initializeConnection(plugin, first, 0)
+
+	// Another plugin switches away from the first connection, which the plugin service then closes.
+	f.setMillis(10)
+	f.switchTo(plugin, second)
+	f.closed[first] = true
+
+	// The next connection change drops the closed connection's creation time, so it is timed afresh if reused.
+	f.setMillis(20)
+	f.switchTo(plugin, third)
+	f.setMillis(120)
+	f.switchTo(plugin, first)
+	called, err := executeLifetime(plugin, utils.CONN_QUERY_CONTEXT)
+	assert.NoError(t, err)
+	assert.True(t, called)
+}
+
+func TestIsConnectionLifetimeError_MatchesAllThreeOutcomesOnly(t *testing.T) {
+	cause := errors.New("cause")
+	for _, err := range []error{
+		error_util.NewConnectionLifetimeExpiredError(nil),
+		error_util.ConnectionLifetimeSuccessError,
+		error_util.NewConnectionLifetimeFailedError(cause),
+		errors.Join(errors.New("outer"), error_util.NewConnectionLifetimeFailedError(cause)),
+	} {
+		assert.True(t, error_util.IsConnectionLifetimeError(err), err.Error())
+	}
+	for _, err := range []error{
+		nil,
+		cause,
+		error_util.FailoverSuccessError,
+		error_util.NewFailoverFailedError("failover failed"),
+		error_util.NewGenericAwsWrapperError("generic"),
+	} {
+		assert.False(t, error_util.IsConnectionLifetimeError(err))
+	}
 }

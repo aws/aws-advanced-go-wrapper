@@ -88,11 +88,17 @@ type ConnectionLifetimePlugin struct {
 	BaseConnectionPlugin
 	servicesContainer driver_infrastructure.ServicesContainer
 	pluginService     driver_infrastructure.PluginService
-	props             *utils.RWMap[string, string]
-	now               func() time.Time
-	lifetime          time.Duration
-	action            connectionLifetimeAction
-	// Creation times keyed by physical connection, so switching back to a cached connection keeps its age.
+	// The connection properties shared with the rest of the plugin chain, kept by reference on purpose. A reconnect
+	// uses their values at the time of the reconnect, so a value another plugin has updated since the initial
+	// connection, such as a refreshed authentication token, applies to the replacement.
+	props    *utils.RWMap[string, string]
+	now      func() time.Time
+	lifetime time.Duration
+	action   connectionLifetimeAction
+	// Creation times keyed by physical connection, so switching back to a cached connection keeps its age. Entries for
+	// closed connections are dropped on every connect and every connection change, so the map holds only the current
+	// connection and the open connections other plugins keep for reuse, such as the cached writer and reader of
+	// read/write splitting. Its size is bounded by the connections those plugins hold open.
 	creationTimes      map[driver.Conn]time.Time
 	originalHostInfo   *host_info_util.HostInfo
 	timedConn          driver.Conn
@@ -188,6 +194,7 @@ func (p *ConnectionLifetimePlugin) NotifyConnectionChanged(
 	changes map[driver_infrastructure.HostChangeOptions]bool) driver_infrastructure.OldConnectionSuggestedAction {
 	if changes[driver_infrastructure.INITIAL_CONNECTION] || changes[driver_infrastructure.CONNECTION_OBJECT_CHANGED] {
 		if current := p.pluginService.GetCurrentConnection(); current != nil {
+			p.forgetClosedConnections()
 			p.selectTimedConnection(current)
 		}
 	}
@@ -203,7 +210,7 @@ func (p *ConnectionLifetimePlugin) Execute(
 		return executeFunc()
 	}
 	if p.terminal {
-		return nil, nil, false, error_util.NewConnectionLifetimeClosedError(nil)
+		return nil, nil, false, error_util.NewConnectionLifetimeExpiredError(nil)
 	}
 	if !p.isCurrentConnectionExpired() {
 		return executeFunc()
@@ -262,19 +269,14 @@ func (p *ConnectionLifetimePlugin) closeCurrentConnection() error {
 	if closeErr != nil {
 		slog.Warn(error_util.GetMessage("ConnectionLifetimePlugin.closeConnectionFailed", closeErr.Error()))
 	}
-	return error_util.NewConnectionLifetimeClosedError(closeErr)
+	return error_util.NewConnectionLifetimeExpiredError(closeErr)
 }
 
 func (p *ConnectionLifetimePlugin) reconnect() error {
 	previous := p.pluginService.GetCurrentConnection()
-	replacement, err := p.installReplacement()
+	replacement, err := p.installReplacement(previous)
 	if err != nil {
 		return error_util.NewConnectionLifetimeFailedError(p.cleanUpFailedReplacement(replacement, previous, err))
-	}
-	// Closing the expired connection returned a pooled one to its pool. A connection another plugin preserved is still
-	// open and in use, so it stays.
-	if previous != nil && previous != replacement && p.pluginService.GetTargetDriverDialect().IsClosed(previous) {
-		p.evictConnection(previous)
 	}
 	p.forgetClosedConnections()
 	return error_util.ConnectionLifetimeSuccessError
@@ -283,7 +285,7 @@ func (p *ConnectionLifetimePlugin) reconnect() error {
 // installReplacement opens a connection to the original host and makes it the current connection. The timer is reset
 // only after the plugin service has accepted the replacement. The replacement is returned with the error, if it was
 // opened, so the caller can clean it up.
-func (p *ConnectionLifetimePlugin) installReplacement() (driver.Conn, error) {
+func (p *ConnectionLifetimePlugin) installReplacement(previous driver.Conn) (driver.Conn, error) {
 	hostInfo := p.originalHostInfo
 	if hostInfo.IsNil() {
 		return nil, error_util.NewGenericAwsWrapperError(error_util.GetMessage("ConnectionLifetimePlugin.originalHostUnavailable"))
@@ -299,6 +301,13 @@ func (p *ConnectionLifetimePlugin) installReplacement() (driver.Conn, error) {
 	}
 	createdAt := p.now()
 
+	// The plugin service closes the previous connection while installing the replacement, and closing a pooled
+	// connection returns it to its pool, where another caller could take it before an eviction afterwards. Evicting
+	// first means it never re-enters the idle list. A connection another plugin preserves stays usable and leaves the
+	// pool once it is closed.
+	if previous != replacement {
+		p.evictConnection(previous)
+	}
 	if err = p.pluginService.SetCurrentConnection(replacement, hostInfo, p); err != nil {
 		return replacement, err
 	}
@@ -319,7 +328,6 @@ func (p *ConnectionLifetimePlugin) cleanUpFailedReplacement(replacement driver.C
 	current := p.pluginService.GetCurrentConnection()
 	if replacement == current && replacement != previous {
 		p.terminal = true
-		p.evictConnection(previous)
 		return errors.Join(reconnectErr,
 			p.closeAfterFailedReconnect(replacement, "ConnectionLifetimePlugin.failedInstallationConnectionCloseFailed"),
 			p.closeAfterFailedReconnect(previous, "ConnectionLifetimePlugin.failedInstallationConnectionCloseFailed"))
@@ -344,6 +352,7 @@ func (p *ConnectionLifetimePlugin) closeAfterFailedReconnect(conn driver.Conn, c
 
 // evictConnection keeps an expired connection from an internal pool from being handed out again, because closing it
 // only returns it to the pool. Evicting before closing keeps the connection out of the idle list altogether.
+// Evicting a connection twice has no further effect.
 func (p *ConnectionLifetimePlugin) evictConnection(conn driver.Conn) {
 	if conn == nil {
 		return

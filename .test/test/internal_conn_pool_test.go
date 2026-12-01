@@ -278,6 +278,51 @@ func TestConnPool_EvictIgnoresConnectionsFromOtherPools(t *testing.T) {
 	assert.NoError(t, pool.Close())
 }
 
+func TestConnPool_EvictLeavesOtherConnectionsAndPoolsUntouched(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	evictedPhysical := mock_database_sql_driver.NewMockConn(ctrl)
+	keptPhysical := mock_database_sql_driver.NewMockConn(ctrl)
+	otherPoolPhysical := mock_database_sql_driver.NewMockConn(ctrl)
+	// Each physical connection is closed once: the evicted one by Evict, the others only when their pool closes.
+	evictedPhysical.EXPECT().Close().Times(1)
+	keptPhysical.EXPECT().Close().Times(1)
+	otherPoolPhysical.EXPECT().Close().Times(1)
+	physical := []driver.Conn{&mockPoolConn{evictedPhysical}, &mockPoolConn{keptPhysical}}
+	pool := newEvictionTestPool(func() (driver.Conn, error) {
+		next := physical[0]
+		physical = physical[1:]
+		return next, nil
+	})
+	otherPool := newEvictionTestPool(func() (driver.Conn, error) { return &mockPoolConn{otherPoolPhysical}, nil })
+
+	evicted, err := pool.Get()
+	assert.NoError(t, err)
+	kept, err := pool.Get()
+	assert.NoError(t, err)
+	otherConn, err := otherPool.Get()
+	assert.NoError(t, err)
+	assert.NoError(t, evicted.Close())
+	assert.NoError(t, kept.Close())
+	assert.NoError(t, otherConn.Close())
+
+	assert.True(t, pool.Evict(evicted))
+
+	// The other idle connection in the same pool, and the idle connection in the other pool, are still handed out.
+	reused, err := pool.Get()
+	assert.NoError(t, err)
+	assert.Same(t, kept, reused)
+	otherReused, err := otherPool.Get()
+	assert.NoError(t, err)
+	assert.Same(t, otherConn, otherReused)
+
+	assert.NoError(t, reused.Close())
+	assert.NoError(t, otherReused.Close())
+	assert.NoError(t, pool.Close())
+	assert.NoError(t, otherPool.Close())
+}
+
 func TestConnPool_ConcurrentEvictAndCloseClosePhysicalConnectionOnce(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
