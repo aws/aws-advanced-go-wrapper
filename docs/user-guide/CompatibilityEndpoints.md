@@ -12,6 +12,8 @@ Many different URL types (endpoints) can be used with the AWS Advanced Go Wrappe
 - [RDS Instance Endpoint](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/multi-az-db-clusters-concepts-connection-management.html) - `<instance-name>.<XYZ>.<region>.rds.amazonaws.com`
 - [RDS Proxy Endpoint](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/rds-proxy-endpoints.html) - `<proxy-name>.proxy-<XYZ>.<region>.rds.amazonaws.com`
 - [DB Shard Group Endpoint (Aurora Limitless)](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/limitless-shard.html) - `<shard-group-name>.shardgrp-<XYZ>.<region>.rds.amazonaws.com`
+- [Aurora Data Group Endpoint](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-data-groups-endpoints.html) (preview) - `<data-group-endpoint-name>.<XYZ>.data-group.<region>.rds.amazonaws.com`, `<data-group-endpoint-name>.ro-<XYZ>.data-group.<region>.rds.amazonaws.com`
+- [Aurora DB Cluster Group Routing Endpoint](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups-connection-management.html) (preview) - `<cluster-group-name>.rw-<XYZ>.db-cluster-group.<region>.rds.amazonaws.com`
 - [IP address](https://en.wikipedia.org/wiki/IP_address) - IPv4 or IPv6 addresses, for example: `8.8.0.0`, `2001:0db8:85a3:0000:0000:8a2e:0370:7334`
 - User custom domain (CNAME alias) - any other domain names, for example: `my-database.my-domain.com`
 
@@ -41,7 +43,7 @@ A cell with a `[^N]` footnote marker links to the configuration required or the 
 | [`initialConnection`](./using-plugins/UsingTheAuroraInitialConnectionStrategyPlugin.md) role verification | ✅ |
 | [`limitless`](./using-plugins/UsingTheLimitlessConnectionPlugin.md) | ❌ [^3] |
 | [`bg`](./using-plugins/UsingTheBlueGreenPlugin.md) | ❌ [^4] |
-| `connectTime` / `executionTime` / `dev` | ✅ [^5] |
+| `connectTime` / `executionTime` / `dev` / [`connectionLifetime`](./using-plugins/UsingTheConnectionLifetimePlugin.md) | ✅ [^5] |
 | Stale DNS correction, within `failover` | ✅ |
 | [Internal connection pooling](./using-plugins/UsingTheReadWriteSplittingPlugin.md#internal-connection-pooling) | ✅ |
 
@@ -60,7 +62,7 @@ A cell with a `[^N]` footnote marker links to the configuration required or the 
 | [`initialConnection`](./using-plugins/UsingTheAuroraInitialConnectionStrategyPlugin.md) role verification | ✅ | ✅ | ✅ [^6] | ❌ [^7] |
 | [`limitless`](./using-plugins/UsingTheLimitlessConnectionPlugin.md) | ❌ [^3] | ❌ [^3] | ❌ [^3] | ❌ [^3] |
 | [`bg`](./using-plugins/UsingTheBlueGreenPlugin.md) | ✅ | ✅ | ✅ | ✅ |
-| `connectTime` / `executionTime` / `dev` | ✅ [^5] | ✅ [^5] | ✅ [^5] | ✅ [^5] |
+| `connectTime` / `executionTime` / `dev` / [`connectionLifetime`](./using-plugins/UsingTheConnectionLifetimePlugin.md) | ✅ [^5] | ✅ [^5] | ✅ [^5] | ✅ [^5] |
 | Stale DNS correction, within `failover` | ✅ | ❌ [^8] | ❌ [^8] | ❌ [^8] |
 | [Internal connection pooling](./using-plugins/UsingTheReadWriteSplittingPlugin.md#internal-connection-pooling) | ✅ | ✅ | ✅ | ✅ |
 
@@ -79,9 +81,28 @@ A cell with a `[^N]` footnote marker links to the configuration required or the 
 | [`initialConnection`](./using-plugins/UsingTheAuroraInitialConnectionStrategyPlugin.md) role verification | ✅ | ✅ | ❌ [^7] | ❌ [^7] |
 | [`limitless`](./using-plugins/UsingTheLimitlessConnectionPlugin.md) | ❌ [^3] | ❌ [^3] | ❌ [^3] | ✅ |
 | [`bg`](./using-plugins/UsingTheBlueGreenPlugin.md) | ❌ [^13] | ❌ [^13] | ✅ | ❌ [^14] |
-| `connectTime` / `executionTime` / `dev` | ✅ [^5] | ✅ [^5] | ✅ [^5] | ✅ [^5] |
+| `connectTime` / `executionTime` / `dev` / [`connectionLifetime`](./using-plugins/UsingTheConnectionLifetimePlugin.md) | ✅ [^5] | ✅ [^5] | ✅ [^5] | ✅ [^5] |
 | Stale DNS correction, within `failover` | ✅ | ❌ [^8] | ❌ [^8] | ❌ [^8] |
 | [Internal connection pooling](./using-plugins/UsingTheReadWriteSplittingPlugin.md#internal-connection-pooling) | ✅ | ✅ | ✅ | ✅ |
+
+## Aurora Data Group and DB Cluster Group Endpoints
+
+| Plugin codes / Database URL types | Aurora Data Group Endpoint | Aurora DB Cluster Group Routing Endpoint |
+|-----------------------------------|:--------------------------:|:----------------------------------------:|
+| [`customEndpoint`](./using-plugins/UsingTheCustomEndpointPlugin.md) | ❌ [^1] | ❌ [^1] |
+| [`efm`](./using-plugins/UsingTheHostMonitoringPlugin.md) | ❌ [^23] | ❌ [^24] |
+| [`failover`](./using-plugins/UsingTheFailoverPlugin.md) | ❌ [^23] | ❌ [^24] |
+| [`gdbFailover`](./using-plugins/UsingTheGdbFailoverPlugin.md) | ❌ [^23] | ❌ [^24] |
+| [`iam`](./using-plugins/UsingTheIamAuthenticationPlugin.md) / [`awsSecretsManager`](./using-plugins/UsingTheAwsSecretsManagerPlugin.md) / [`federatedAuth`](./using-plugins/UsingTheFederatedAuthPlugin.md) / [`okta`](./using-plugins/UsingTheOktaAuthPlugin.md) | ✅ [^25] | ✅ [^26] |
+| [`readWriteSplitting`](./using-plugins/UsingTheReadWriteSplittingPlugin.md) | ❌ [^23] | ❌ [^24] |
+| [`gdbReadWriteSplitting`](./using-plugins/UsingTheGdbReadWriteSplittingPlugin.md) | ❌ [^23] | ❌ [^24] |
+| [`auroraConnectionTracker`](./UsingTheAuroraConnectionTrackerPlugin.md) | ❌ [^23] | ❌ [^24] |
+| [`initialConnection`](./using-plugins/UsingTheAuroraInitialConnectionStrategyPlugin.md) role verification | ❌ [^23] | ❌ [^24] |
+| [`limitless`](./using-plugins/UsingTheLimitlessConnectionPlugin.md) | ❌ [^3] | ❌ [^3] |
+| [`bg`](./using-plugins/UsingTheBlueGreenPlugin.md) | ❌ [^23] | ❌ [^24] |
+| `connectTime` / `executionTime` / `dev` / [`connectionLifetime`](./using-plugins/UsingTheConnectionLifetimePlugin.md) | ✅ [^5] | ✅ [^5] |
+| Stale DNS correction, within `failover` | ❌ [^8] | ❌ [^8] |
+| [Internal connection pooling](./using-plugins/UsingTheReadWriteSplittingPlugin.md#internal-connection-pooling) | ❌ [^21] | ❌ [^21] |
 
 ## IP Address and User Custom Domain
 
@@ -98,7 +119,7 @@ A cell with a `[^N]` footnote marker links to the configuration required or the 
 | [`initialConnection`](./using-plugins/UsingTheAuroraInitialConnectionStrategyPlugin.md) role verification | ✅ [^18] | ✅ [^18] |
 | [`limitless`](./using-plugins/UsingTheLimitlessConnectionPlugin.md) | ❌ [^3] | ❌ [^3] |
 | [`bg`](./using-plugins/UsingTheBlueGreenPlugin.md) | ❌ [^19] | ❌ [^19] |
-| `connectTime` / `executionTime` / `dev` | ✅ [^5] | ✅ [^5] |
+| `connectTime` / `executionTime` / `dev` / [`connectionLifetime`](./using-plugins/UsingTheConnectionLifetimePlugin.md) | ✅ [^5] | ✅ [^5] |
 | Stale DNS correction, within `failover` | ❌ [^20] | ❌ [^20] |
 | [Internal connection pooling](./using-plugins/UsingTheReadWriteSplittingPlugin.md#internal-connection-pooling) | ❌ [^21] | ❌ [^21] |
 
@@ -138,3 +159,7 @@ To have an out-of-date endpoint replaced behind a CNAME, enable `initialConnecti
 [^20]: The wrapper cannot know what role to expect from an unrecognized host, so there is nothing to detect. See [Connecting Through a Custom Domain](#connecting-through-a-custom-domain).
 [^21]: The internal connection pool only accepts RDS and Aurora hosts.
 [^22]: Connections are tracked, but host aliases are not resolved for a shard group endpoint, so a connection is matched by its endpoint rather than by every name the instance answers to.
+[^23]: A data group endpoint follows its data group when the data group moves to another DB cluster, so the instances behind it change with every move. Plugins that discover the cluster topology record the instances of the DB cluster that holds the data group when the connection opens. After a move those instance endpoints no longer reach the data group, so the plugin routes, monitors or fails over to the wrong DB cluster. A move also ends every open session in the data group's databases. Connect to a data group endpoint without topology-based plugins, and reconnect through the data group endpoint after a move. See [Data group endpoints](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-data-groups-endpoints.html).
+[^24]: The routing endpoint of a DB cluster group connects to an AWS-managed routing layer rather than to a database instance. The routing layer sends each statement to the writer instance of the member cluster that holds the data and exposes no instance topology. It runs a statement only when it can resolve the statement to one member cluster, and catalog reads run only in a session pinned to a member cluster, so topology discovery, instance monitoring, failover and read/write splitting have nothing to act on. To fail over or split reads within one member cluster, connect to that member cluster's own endpoints instead. See [Limitations and considerations for database cluster groups for Aurora](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups-limitations.html).
+[^25]: The wrapper does not recognize data group endpoint host names as RDS endpoints, so it cannot parse the region from the host. Set `iamRegion` for `iam`, `okta` and `federatedAuth`. See [IAM Authentication Plugin](./using-plugins/UsingTheIamAuthenticationPlugin.md#aurora-data-groups-and-db-cluster-groups).
+[^26]: IAM database authentication is not available yet at the routing endpoint, so `iam`, `okta` and `federatedAuth` cannot sign in through it. `awsSecretsManager` works, because router users sign in with a password. To use IAM database authentication, connect directly to a member cluster. See [IAM and API permissions](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups-iam.html).
