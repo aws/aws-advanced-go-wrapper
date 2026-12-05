@@ -68,6 +68,15 @@ The following additional permissions are required when connecting to a Multi-AZ 
 | `iamRegion`        | String  |    No    | This property will override the default region that is used to generate the IAM token. The default region is parsed from the connection string.                                                                                                          | `nil`                             | `us-east-2`                                         |
 | `iamExpirationSec` | Integer |    No    | This property determines how long an IAM token is kept in the cache before a new one is generated. Note that IAM database authentication tokens have a lifetime of 15 minutes.                                                                            | `870` (14 minutes and 30 seconds) | `600`                                               |
 
+### Aurora Data Groups and DB Cluster Groups
+
+> [!NOTE]
+> `iamRegion` is required when you connect through an [Aurora data group endpoint](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-data-groups-endpoints.html). The wrapper does not recognize these host names as RDS endpoints, so it cannot parse the region from the host.
+
+> [!WARNING]
+> IAM database authentication is not available yet at the [Aurora DB cluster group routing endpoint](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups-connection-management.html), so connect directly to a member cluster to use this plugin.
+> See [IAM and API permissions](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups-iam.html).
+
 ## Sample code
 
 [MySQL Example](../../../examples/iam_mysql_example.go), [PostgreSQL Example](../../../examples/iam_postgres_example.go).

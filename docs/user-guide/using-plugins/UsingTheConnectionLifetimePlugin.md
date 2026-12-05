@@ -89,6 +89,21 @@ All three errors are `*error_util.AwsWrapperError` values, and `error_util.IsCon
 
 `ConnectionLifetimeSuccessError` has its own error type, `ConnectionLifetimeSuccessErrorType`, and is not a [`FailoverSuccessError`](./UsingTheFailoverPlugin.md#failoversuccesserror). Retry code that checks only for `error_util.FailoverSuccessErrorType` does not handle a reconnect, so check for both.
 
+## Aurora DB Cluster Group Routing Endpoints
+
+The routing layer behind a [database cluster group for Aurora](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups.html) routing endpoint closes every client connection 12 hours after it opened, even a connection in steady use.
+A connection also stays on the router it opened on, so only new connections reach routers that the routing layer adds as it scales.
+AWS recommends retiring connections well before the 12-hour limit, for example after 30 minutes, so that they pick up changes in the routing layer and in the member clusters. See [Managing connections](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups-connection-management.html).
+Set `connectionLifetimeMs` below that limit, and set `plugins` explicitly, because the default plugins are not compatible with the routing endpoint:
+
+```go
+db, err := sql.Open("awssql-mysql", "<username>:<password>@tcp(<cluster-group-name>.rw-<XYZ>.db-cluster-group.<region>.rds.amazonaws.com:3306)/database?plugins=connectionLifetime&connectionLifetimeMs=1800000")
+```
+
+The plugin applies the same lifetime to every connection and adds no jitter, so connections opened together expire together.
+`sql.DB.SetConnMaxLifetime` adds no jitter either, so stagger connections when many open at once, because the routing layer can reject bursts of new connections.
+Topology-based plugins such as failover and read/write splitting are not compatible with the routing endpoint. See [Database URL Types Compatibility](../CompatibilityEndpoints.md#aurora-data-group-and-db-cluster-group-endpoints).
+
 ## Internal Connection Pools
 
 With [internal connection pooling](./UsingTheReadWriteSplittingPlugin.md#internal-connection-pooling), closing a connection only returns its physical connection to the internal pool. The plugin therefore evicts an expired connection from the internal pool before the connection is closed, so the pool closes the physical connection instead of handing it out again.
