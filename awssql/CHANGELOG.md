@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 ### :bug: Fixed
+* MySQL DSN parsing when the password contains `@`, `/`, or `:` (for example `user:p@ss/word@tcp(host:3306)/db`). The previous regex stopped the password at the first `@`, which could leave the host empty and surface as `HostInfoBuilder Host parameter must be set.` ([#626](https://github.com/aws/aws-advanced-go-wrapper/issues/626)).
 * `verifyInitialConnectionType` had no effect on an IP address or a custom domain, the two endpoint forms that cannot imply a role from their name, so the [Aurora Initial Connection Strategy Plugin](../docs/user-guide/using-plugins/UsingTheAuroraInitialConnectionStrategyPlugin.md) could not replace an out-of-date endpoint behind a CNAME ([Issue #588](https://github.com/aws/aws-advanced-go-wrapper/issues/588)).
 * `roundRobinHostWeightPairs` and `roundRobinDefaultWeight` were forwarded into the target driver's DSN instead of being consumed by the wrapper, so setting either one documented in [Reader Selection Strategies](../docs/user-guide/ReaderSelectionStrategies.md) made the database reject the connection.
 

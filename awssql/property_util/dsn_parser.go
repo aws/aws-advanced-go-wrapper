@@ -57,13 +57,9 @@ var (
 	//	user:password@tcp([de:ad:be:ef::ca:fe]:80)/mydb?timeout=90s
 	//	user:password@tcp/mydb
 	//	user:password@/mydb
+	//	user:p@ss@tcp(localhost:3306)/mydb
 	//	/mydb
 	//	/
-	mySqlDsnPattern = regexp.MustCompile(`^(?:(?P<user>[^:@/]+)(?::(?P<passwd>[^@]*))?@)?` + // [user[:password]@] - password can contain : / ?
-		`(?:(?P<net>[^()/:?]+)?(?:\((?P<addr>[^\)]*)\))?)?` + // [net[(addr)]]
-		`(?:/(?P<dbname>[^?]*))?` + // [/dbname] - made optional
-		`(?:\?(?P<params>.*))?` + // [?param1=value1&paramN=valueN]
-		`$`)
 )
 
 func GetHostsFromDsn(dsn string, isSingleWriterDsn bool) (hostInfoList []*host_info_util.HostInfo, err error) {
@@ -216,7 +212,8 @@ func ParseDsn(dsn string) (*utils.RWMap[string, string], error) {
 		return connStringSettings, nil
 	}
 
-	return connStringSettings, err
+	return nil, error_util.NewDsnParsingError(
+		error_util.GetMessage("DsnParser.unableToDetermineProtocol", MaskSensitiveInfoFromDsn(dsn)))
 }
 
 func isDsnPgxUrl(dsn string) bool {
@@ -228,7 +225,15 @@ func isDsnPgxKeyValueString(dsn string) bool {
 }
 
 func isDsnMySql(dsn string) bool {
-	return !isDsnPgxKeyValueString(dsn) && mySqlDsnPattern.MatchString(dsn)
+	if isDsnPgxUrl(dsn) || isDsnPgxKeyValueString(dsn) {
+		return false
+	}
+	dsn = strings.TrimSpace(dsn)
+	if dsn == "" {
+		return true
+	}
+	// Same structural rule as go-sql-driver/mysql: a slash separates the database name.
+	return strings.Contains(dsn, "/")
 }
 
 func parsePgxURLSettings(connString string) (*utils.RWMap[string, string], error) {
@@ -391,58 +396,188 @@ func parseMySqlDsn(dsn string) (*utils.RWMap[string, string], error) {
 	properties := utils.NewRWMap[string, string]()
 	dsn = strings.TrimSpace(dsn)
 
-	matches := mySqlDsnPattern.FindStringSubmatch(dsn)
-	if matches == nil {
+	if dsn == "" {
+		properties.Put(DRIVER_PROTOCOL.Name, MYSQL_DRIVER_PROTOCOL)
+		return properties, nil
+	}
+
+	dbSlash := findMySQLDatabaseSlash(dsn)
+	if dbSlash < 0 {
 		return nil, error_util.NewDsnParsingError(
 			error_util.GetMessage("DsnParser.invalidDsn", MaskSensitiveInfoFromDsn(dsn)))
 	}
 
-	names := mySqlDsnPattern.SubexpNames()
-	for i, match := range matches {
-		if i == 0 || names[i] == "" {
-			continue
+	pathAndName := dsn[dbSlash:]
+	params := ""
+	if queryIdx := strings.Index(pathAndName, "?"); queryIdx >= 0 {
+		params = pathAndName[queryIdx+1:]
+		pathAndName = pathAndName[:queryIdx]
+	}
+
+	dbname, err := url.PathUnescape(pathAndName[1:])
+	if err != nil {
+		return nil, err
+	}
+
+	prefix := dsn[:dbSlash]
+	user, passwd, netName, addr, err := parseMySQLPrefix(prefix)
+	if err != nil {
+		return nil, err
+	}
+
+	if user != "" {
+		properties.Put(USER.Name, user)
+	}
+	if passwd != "" {
+		properties.Put(PASSWORD.Name, passwd)
+	}
+	if netName != "" {
+		properties.Put(NET_PROP_KEY, netName)
+	}
+	if addr != "" {
+		host, port := splitMySQLAddr(addr)
+		if host != "" {
+			properties.Put(HOST.Name, host)
 		}
-		switch names[i] {
-		case "user":
-			if match != "" {
-				properties.Put(USER.Name, match)
-			}
-		case "passwd":
-			if match != "" {
-				properties.Put(PASSWORD.Name, match)
-			}
-		case "net":
-			if match != "" {
-				properties.Put(NET_PROP_KEY, match)
-			}
-		case "addr":
-			if match != "" {
-				hostPortPair := strings.Split(match, ":")
-				properties.Put(HOST.Name, hostPortPair[0])
-				if len(hostPortPair) > 1 {
-					properties.Put(PORT.Name, hostPortPair[1])
-				}
-			}
-		case "dbname":
-			if match != "" {
-				dbname, err := url.PathUnescape(match)
-				if err != nil {
-					return properties, err
-				}
-				properties.Put(DATABASE.Name, dbname)
-			}
-		case "params":
-			if match != "" {
-				err := parseDSNParams(properties, match)
-				if err != nil {
-					return properties, err
-				}
-			}
+		if port != "" {
+			properties.Put(PORT.Name, port)
+		}
+	}
+	if dbname != "" {
+		properties.Put(DATABASE.Name, dbname)
+	}
+	if params != "" {
+		if err := parseDSNParams(properties, params); err != nil {
+			return nil, err
 		}
 	}
 
 	properties.Put(DRIVER_PROTOCOL.Name, MYSQL_DRIVER_PROTOCOL)
 	return properties, nil
+}
+
+func findMySQLDatabaseSlash(dsn string) int {
+	if strings.HasPrefix(dsn, "/") {
+		return 0
+	}
+
+	at := findMySQLCredentialsNetworkSplit(dsn)
+	searchFrom := 0
+	if at >= 0 {
+		searchFrom = at + 1
+	}
+
+	rest := dsn[searchFrom:]
+	if open := strings.Index(rest, "("); open >= 0 {
+		closeRel := strings.Index(rest[open:], ")")
+		if closeRel < 0 {
+			return -1
+		}
+		slashIdx := open + closeRel + 1
+		if slashIdx < len(rest) && rest[slashIdx] == '/' {
+			return searchFrom + slashIdx
+		}
+	}
+
+	if slashRel := strings.Index(rest, "/"); slashRel >= 0 {
+		return searchFrom + slashRel
+	}
+
+	return -1
+}
+
+// findMySQLCredentialsNetworkSplit returns the '@' that separates credentials from the network section.
+func findMySQLCredentialsNetworkSplit(dsn string) int {
+	at := -1
+	for _, marker := range []string{"@tcp(", "@unix(", "@udp("} {
+		if idx := strings.LastIndex(dsn, marker); idx > at {
+			at = idx
+		}
+	}
+	if idx := strings.LastIndex(dsn, "@/"); idx > at {
+		at = idx
+	}
+	return at
+}
+
+func parseMySQLPrefix(prefix string) (user, passwd, netName, addr string, err error) {
+	if prefix == "" {
+		return "", "", "", "", nil
+	}
+
+	at := findMySQLCredentialsNetworkSplit(prefix + "/")
+	if at < 0 || at >= len(prefix) {
+		// tcp(localhost)/db or unix(/tmp)/db without user.
+		netName, addr, err = parseMySQLNetworkAddress(prefix)
+		return "", "", netName, addr, err
+	}
+
+	credPart := prefix[:at]
+	netPart := prefix[at+1:]
+	if strings.HasPrefix(netPart, "/") {
+		netPart = ""
+	}
+
+	if credPart != "" {
+		if colon := strings.Index(credPart, ":"); colon >= 0 {
+			user = credPart[:colon]
+			passwd = credPart[colon+1:]
+		} else {
+			user = credPart
+		}
+	}
+
+	netName, addr, err = parseMySQLNetworkAddress(netPart)
+	return user, passwd, netName, addr, err
+}
+
+func parseMySQLNetworkAddress(netPart string) (netName, addr string, err error) {
+	if netPart == "" {
+		return "", "", nil
+	}
+
+	open := strings.Index(netPart, "(")
+	if open < 0 {
+		if slash := strings.Index(netPart, "/"); slash >= 0 {
+			return netPart[:slash], "", nil
+		}
+		return netPart, "", nil
+	}
+
+	netName = netPart[:open]
+	if !strings.HasSuffix(netPart, ")") {
+		if strings.ContainsRune(netPart[open+1:], ')') {
+			return "", "", error_util.NewDsnParsingError(
+				error_util.GetMessage("DsnParser.invalidDsn", netPart))
+		}
+		return "", "", error_util.NewDsnParsingError(
+			error_util.GetMessage("DsnParser.invalidDsn", netPart))
+	}
+
+	addr = netPart[open+1 : len(netPart)-1]
+	return netName, addr, nil
+}
+
+func splitMySQLAddr(addr string) (host, port string) {
+	if addr == "" {
+		return "", ""
+	}
+	if strings.Contains(addr, ",") {
+		parts := strings.Split(addr, ":")
+		if len(parts) < 2 {
+			return addr, ""
+		}
+		return strings.Join(parts[:len(parts)-1], ":"), parts[len(parts)-1]
+	}
+	h, p, err := net.SplitHostPort(addr)
+	if err == nil {
+		return strings.Trim(h, "[]"), p
+	}
+	parts := strings.SplitN(addr, ":", 2)
+	if len(parts) == 2 {
+		return strings.Trim(parts[0], "[]"), parts[1]
+	}
+	return addr, ""
 }
 
 func parseDSNParams(properties *utils.RWMap[string, string], params string) error {

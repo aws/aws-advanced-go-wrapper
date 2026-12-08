@@ -730,6 +730,17 @@ func TestGetProtocolSupportedFormats(t *testing.T) {
 			props, err := property_util.ParseDsn(testCase.dsn)
 			assert.NoError(t, err)
 			assert.Equal(t, testCase.protocol, property_util.DRIVER_PROTOCOL.Get(props))
+			switch testCase.name {
+			case "mysql at sign in password":
+				assert.Equal(t, "p@ss", property_util.PASSWORD.Get(props))
+				assert.Equal(t, "localhost", property_util.HOST.Get(props))
+			case "mysql slash in password":
+				assert.Equal(t, "pa/ss", property_util.PASSWORD.Get(props))
+				assert.Equal(t, "localhost", property_util.HOST.Get(props))
+			case "mysql iam token as password":
+				assert.Equal(t, "mydb.example.com:3306/?Action=connect&DBUser=user%", property_util.PASSWORD.Get(props))
+				assert.Equal(t, "mydb.example.com", property_util.HOST.Get(props))
+			}
 		})
 	}
 }
