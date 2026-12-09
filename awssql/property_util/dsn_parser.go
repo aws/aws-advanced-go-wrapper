@@ -59,7 +59,7 @@ var (
 	//	user:password@/mydb
 	//	/mydb
 	//	/
-	mySqlDsnPattern = regexp.MustCompile(`^(?:(?P<user>[^:@/]+)(?::(?P<passwd>[^@]*))?@)?` + // [user[:password]@] - password can contain : / ?
+	mySqlDsnPattern = regexp.MustCompile(`^` + // credentials are split off by splitMySqlCredentials, so [user[:password]@] is not matched here
 		`(?:(?P<net>[^()/:?]+)?(?:\((?P<addr>[^\)]*)\))?)?` + // [net[(addr)]]
 		`(?:/(?P<dbname>[^?]*))?` + // [/dbname] - made optional
 		`(?:\?(?P<params>.*))?` + // [?param1=value1&paramN=valueN]
@@ -228,7 +228,11 @@ func isDsnPgxKeyValueString(dsn string) bool {
 }
 
 func isDsnMySql(dsn string) bool {
-	return !isDsnPgxKeyValueString(dsn) && mySqlDsnPattern.MatchString(dsn)
+	if isDsnPgxKeyValueString(dsn) {
+		return false
+	}
+	_, _, _, rest := splitMySqlCredentials(dsn)
+	return mySqlDsnPattern.MatchString(rest)
 }
 
 func parsePgxURLSettings(connString string) (*utils.RWMap[string, string], error) {
@@ -391,10 +395,20 @@ func parseMySqlDsn(dsn string) (*utils.RWMap[string, string], error) {
 	properties := utils.NewRWMap[string, string]()
 	dsn = strings.TrimSpace(dsn)
 
-	matches := mySqlDsnPattern.FindStringSubmatch(dsn)
+	// Like go-sql-driver/mysql, take the last '/' as the start of the database name and the last '@'
+	// before it as the end of the credentials, so that a password may itself contain '@' or '/'.
+	user, password, hasPassword, rest := splitMySqlCredentials(dsn)
+
+	matches := mySqlDsnPattern.FindStringSubmatch(rest)
 	if matches == nil {
 		return nil, error_util.NewDsnParsingError(
 			error_util.GetMessage("DsnParser.invalidDsn", MaskSensitiveInfoFromDsn(dsn)))
+	}
+	if user != "" {
+		properties.Put(USER.Name, user)
+	}
+	if hasPassword && password != "" {
+		properties.Put(PASSWORD.Name, password)
 	}
 
 	names := mySqlDsnPattern.SubexpNames()
@@ -403,14 +417,6 @@ func parseMySqlDsn(dsn string) (*utils.RWMap[string, string], error) {
 			continue
 		}
 		switch names[i] {
-		case "user":
-			if match != "" {
-				properties.Put(USER.Name, match)
-			}
-		case "passwd":
-			if match != "" {
-				properties.Put(PASSWORD.Name, match)
-			}
 		case "net":
 			if match != "" {
 				properties.Put(NET_PROP_KEY, match)
@@ -443,6 +449,23 @@ func parseMySqlDsn(dsn string) (*utils.RWMap[string, string], error) {
 
 	properties.Put(DRIVER_PROTOCOL.Name, MYSQL_DRIVER_PROTOCOL)
 	return properties, nil
+}
+
+// splitMySqlCredentials splits "user[:password]@rest" into its parts. When the DSN has no credentials, rest is the
+// whole DSN. The last '/' marks the database name and the last '@' before it ends the credentials.
+func splitMySqlCredentials(dsn string) (user string, password string, hasPassword bool, rest string) {
+	slash := strings.LastIndex(dsn, "/")
+	if slash < 0 {
+		slash = len(dsn)
+	}
+	at := strings.LastIndex(dsn[:slash], "@")
+	if at < 0 {
+		return "", "", false, dsn
+	}
+	credentials := dsn[:at]
+	rest = dsn[at+1:]
+	user, password, hasPassword = strings.Cut(credentials, ":")
+	return user, password, hasPassword, rest
 }
 
 func parseDSNParams(properties *utils.RWMap[string, string], params string) error {
