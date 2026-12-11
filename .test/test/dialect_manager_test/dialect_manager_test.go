@@ -45,6 +45,56 @@ func TestGetDialectFromConnectionParameter(t *testing.T) {
 	assert.True(t, strings.Contains(err.Error(), "Unknown database dialect code"))
 }
 
+// A DB cluster group routing endpoint reaches a router that forwards each statement to a member cluster, so a probe
+// would describe the member. The endpoint keeps its cluster group dialect and is never queried.
+func TestGetDialectForClusterGroupRoutingEndpoint(t *testing.T) {
+	tests := []struct {
+		name            string
+		dsn             string
+		expectedDialect string
+	}{
+		{
+			name:            "PgWriter",
+			dsn:             "postgres://someUser:somePassword@group-test-name.rw-XYZ.db-cluster-group.us-east-2.rds.amazonaws.com:5432/pgx_test?sslmode=disable",
+			expectedDialect: driver_infrastructure.AURORA_DB_CLUSTER_GROUP_PG_DIALECT,
+		},
+		{
+			name:            "PgReader",
+			dsn:             "postgres://someUser:somePassword@group-test-name.ro-XYZ.db-cluster-group.us-east-2.rds.amazonaws.com:5432/pgx_test?sslmode=disable",
+			expectedDialect: driver_infrastructure.AURORA_DB_CLUSTER_GROUP_PG_DIALECT,
+		},
+		{
+			name:            "MySqlWriter",
+			dsn:             "someUser:somePassword@tcp(group-test-name.rw-XYZ.db-cluster-group.us-east-2.rds.amazonaws.com:3306)/myDatabase",
+			expectedDialect: driver_infrastructure.AURORA_DB_CLUSTER_GROUP_MYSQL_DIALECT,
+		},
+		{
+			name:            "MySqlReader",
+			dsn:             "someUser:somePassword@tcp(group-test-name.ro-XYZ.db-cluster-group.us-east-2.rds.amazonaws.com:3306)/myDatabase",
+			expectedDialect: driver_infrastructure.AURORA_DB_CLUSTER_GROUP_MYSQL_DIALECT,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			props, parseErr := property_util.ParseDsn(tc.dsn)
+			require.NoError(t, parseErr)
+
+			dialectManager := driver_infrastructure.DialectManager{}
+			dialect, err := dialectManager.GetDialect(tc.dsn, props)
+			require.NoError(t, err)
+			assert.Equal(t, driver_infrastructure.KnownDialectsByCode[tc.expectedDialect], dialect)
+			assert.Empty(t, dialect.GetDialectUpdateCandidates())
+
+			// A nil connection is safe only because the dialect is already confirmed, which is what this asserts:
+			// an update would have to query the router before it could choose a candidate.
+			assert.Equal(t, dialect, dialectManager.GetDialectForUpdate(nil, tc.dsn, tc.dsn))
+
+			driver_infrastructure.ClearCaches()
+		})
+	}
+}
+
 // Verifies that GetDialect resolves dialects based on driver protocol
 // without requiring the wrapper driver to be registered.
 func TestGetDialectWithoutDriverRegistered(t *testing.T) {
