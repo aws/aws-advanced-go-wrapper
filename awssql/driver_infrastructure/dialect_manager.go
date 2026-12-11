@@ -30,16 +30,18 @@ import (
 
 // KnownDialectsByCode is read-only after package initialization. Do not modify at runtime.
 var KnownDialectsByCode = map[string]DatabaseDialect{
-	MYSQL_DIALECT:                      &MySQLDatabaseDialect{},
-	PG_DIALECT:                         &PgDatabaseDialect{},
-	RDS_MYSQL_DIALECT:                  &RdsMySQLDatabaseDialect{},
-	RDS_PG_DIALECT:                     &RdsPgDatabaseDialect{},
-	AURORA_MYSQL_DIALECT:               &AuroraMySQLDatabaseDialect{},
-	GLOBAL_AURORA_MYSQL_DIALECT:        &GlobalAuroraMySQLDatabaseDialect{},
-	AURORA_PG_DIALECT:                  &AuroraPgDatabaseDialect{},
-	GLOBAL_AURORA_PG_DIALECT:           &GlobalAuroraPgDatabaseDialect{},
-	RDS_MYSQL_MULTI_AZ_CLUSTER_DIALECT: &RdsMultiAzClusterMySQLDatabaseDialect{},
-	RDS_PG_MULTI_AZ_CLUSTER_DIALECT:    &RdsMultiAzClusterPgDatabaseDialect{},
+	MYSQL_DIALECT:                         &MySQLDatabaseDialect{},
+	PG_DIALECT:                            &PgDatabaseDialect{},
+	RDS_MYSQL_DIALECT:                     &RdsMySQLDatabaseDialect{},
+	RDS_PG_DIALECT:                        &RdsPgDatabaseDialect{},
+	AURORA_MYSQL_DIALECT:                  &AuroraMySQLDatabaseDialect{},
+	GLOBAL_AURORA_MYSQL_DIALECT:           &GlobalAuroraMySQLDatabaseDialect{},
+	AURORA_PG_DIALECT:                     &AuroraPgDatabaseDialect{},
+	GLOBAL_AURORA_PG_DIALECT:              &GlobalAuroraPgDatabaseDialect{},
+	RDS_MYSQL_MULTI_AZ_CLUSTER_DIALECT:    &RdsMultiAzClusterMySQLDatabaseDialect{},
+	RDS_PG_MULTI_AZ_CLUSTER_DIALECT:       &RdsMultiAzClusterPgDatabaseDialect{},
+	AURORA_DB_CLUSTER_GROUP_MYSQL_DIALECT: &AuroraDbClusterGroupMySQLDatabaseDialect{},
+	AURORA_DB_CLUSTER_GROUP_PG_DIALECT:    &AuroraDbClusterGroupPgDatabaseDialect{},
 }
 
 var knownEndpointDialectsCache = utils.NewCacheWithDefaultExpiration[string](ENDPOINT_CACHE_EXPIRATION)
@@ -90,6 +92,15 @@ func (d *DialectManager) GetDialect(dsn string, props *utils.RWMap[string, strin
 			d.logCurrentDialect()
 			return d.dialect, nil
 		}
+		if rdsUrlType == utils.RDS_CLUSTER_GROUP_WRITER || rdsUrlType == utils.RDS_CLUSTER_GROUP_READER {
+			// The router forwards statements to a member cluster, so a probe would describe the member.
+			d.canUpdate = false
+			d.dialectCode = AURORA_DB_CLUSTER_GROUP_MYSQL_DIALECT
+			d.dialect = KnownDialectsByCode[AURORA_DB_CLUSTER_GROUP_MYSQL_DIALECT]
+			knownEndpointDialectsCache.PutWithDefaultExpiration(dsn, AURORA_DB_CLUSTER_GROUP_MYSQL_DIALECT)
+			d.logCurrentDialect()
+			return d.dialect, nil
+		}
 		if rdsUrlType.IsRdsCluster {
 			d.canUpdate = true
 			d.dialectCode = AURORA_MYSQL_DIALECT
@@ -117,6 +128,15 @@ func (d *DialectManager) GetDialect(dsn string, props *utils.RWMap[string, strin
 			d.dialectCode = GLOBAL_AURORA_PG_DIALECT
 			d.dialect = KnownDialectsByCode[GLOBAL_AURORA_PG_DIALECT]
 			knownEndpointDialectsCache.PutWithDefaultExpiration(dsn, GLOBAL_AURORA_PG_DIALECT)
+			d.logCurrentDialect()
+			return d.dialect, nil
+		}
+		if rdsUrlType == utils.RDS_CLUSTER_GROUP_WRITER || rdsUrlType == utils.RDS_CLUSTER_GROUP_READER {
+			// The router forwards statements to a member cluster, so a probe would describe the member.
+			d.canUpdate = false
+			d.dialectCode = AURORA_DB_CLUSTER_GROUP_PG_DIALECT
+			d.dialect = KnownDialectsByCode[AURORA_DB_CLUSTER_GROUP_PG_DIALECT]
+			knownEndpointDialectsCache.PutWithDefaultExpiration(dsn, AURORA_DB_CLUSTER_GROUP_PG_DIALECT)
 			d.logCurrentDialect()
 			return d.dialect, nil
 		}
