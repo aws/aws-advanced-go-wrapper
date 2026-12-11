@@ -187,6 +187,19 @@ func (m *RdsPgDatabaseDialect) IsBlueGreenStatusAvailable(conn driver.Conn) bool
 	return utils.CheckExistenceQueries(conn, topologyTableExistQuery)
 }
 
+// AuroraDbClusterGroupPgDatabaseDialect is suitable for the routing endpoints of an Aurora PostgreSQL DB cluster group.
+//
+// The router forwards each statement on a mapped database to a member cluster, so a probe describes the member rather
+// than the router. There are no update candidates, and the host list stays the routing endpoint instead of a member's
+// instances.
+type AuroraDbClusterGroupPgDatabaseDialect struct {
+	RdsPgDatabaseDialect
+}
+
+func (m *AuroraDbClusterGroupPgDatabaseDialect) GetDialectUpdateCandidates() []string {
+	return []string{}
+}
+
 type AuroraPgDatabaseDialect struct {
 	PgDatabaseDialect
 }
