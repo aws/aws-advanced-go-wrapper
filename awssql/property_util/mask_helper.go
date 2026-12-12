@@ -70,7 +70,24 @@ func MaskSensitiveInfoFromDsn(dsn string) string {
 		return maskSensitiveInfoFromPgxKeywordValue(dsn)
 	}
 
-	return dsn
+	return maskSensitiveInfoFromUnknownDsn(dsn)
+}
+
+// unknownDsnCredentialsPattern matches the "user:password@" prefix of a connection string that no supported
+// format recognizes.
+//
+// Where the password ends is unknown for such a string, so the match runs to the last '@' and takes
+// everything between the first ':' and that '@' as the secret. These strings reach error messages and log
+// lines, so masking too much is preferable to masking too little. The user group admits '@' because a
+// MySQL user name may contain one, and (?s) is needed because a pasted password may contain a newline,
+// which '.' would otherwise stop at.
+var unknownDsnCredentialsPattern = regexp.MustCompile(`(?s)^([^:]*):.*@`)
+
+func maskSensitiveInfoFromUnknownDsn(dsn string) string {
+	// A secret may also arrive as a parameter rather than in a credentials prefix, which the prefix pattern
+	// cannot reach, so both are masked.
+	return maskSensitiveInfoFromPgxKeywordValue(
+		unknownDsnCredentialsPattern.ReplaceAllString(dsn, `$1:***@`))
 }
 
 func maskSensitiveInfoFromPgxUrl(dsn string) string {
@@ -99,10 +116,37 @@ func maskSensitiveInfoFromPgxUrl(dsn string) string {
 	return strings.ReplaceAll(u.String(), "%2A%2A%2A", "***")
 }
 
-var mysqlDsnRegexp = regexp.MustCompile(`^([^:@]+):(.*)@((?:tcp|udp|unix)?\()`)
+// mysqlCredentialsEnd returns the index of the '@' that ends the credentials of a MySQL DSN, or -1 when the
+// DSN carries none.
+//
+// A user name and a password need no escaping, so either may hold every character the grammar uses as a
+// delimiter. The database name settles that: it follows the last '/', so the credentials end at the last '@'
+// before that slash. A DSN may also omit the database name, which leaves no slash to anchor on, and then the
+// last '@' in the whole string is the best available answer.
+//
+// Where the choice is ambiguous this errs towards an earlier '@', so the result masks more of the string
+// rather than less. That is the right way to be wrong in a masker: redacting part of a host is a worse error
+// message, where leaving a password is a disclosed credential.
+func mysqlCredentialsEnd(dsn string) int {
+	slash := strings.LastIndexByte(dsn, '/')
+	if slash < 0 {
+		return strings.LastIndexByte(dsn, '@')
+	}
+	if at := strings.LastIndexByte(dsn[:slash], '@'); at >= 0 {
+		return at
+	}
+	return strings.LastIndexByte(dsn, '@')
+}
 
 func maskSensitiveInfoFromMySQL(dsn string) string {
-	masked := mysqlDsnRegexp.ReplaceAllString(dsn, `$1:***@$3`)
+	// The credentials are located by position rather than by a pattern listing the network forms, because a
+	// pattern that lists them masks only the forms it happens to know and leaves the rest in clear text.
+	masked := dsn
+	if at := mysqlCredentialsEnd(dsn); at > 0 {
+		if colon := strings.IndexByte(dsn[:at], ':'); colon >= 0 {
+			masked = dsn[:colon] + ":***" + dsn[at:]
+		}
+	}
 
 	parts := strings.SplitN(masked, "?", 2)
 	if len(parts) == 2 {

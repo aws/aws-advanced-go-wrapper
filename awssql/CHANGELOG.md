@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 * `AwsWrapperError` has a `Cause` field and an `Unwrap` method, so `errors.Is` and `errors.As` can reach the error it wraps.
 
 ### :bug: Fixed
+* A MySQL DSN using IPv6 (`tcp6`), a custom network name, a network with no address, the default network, a user name containing `@`, or an empty user name had its password written to log and error messages in clear text, because the masker recognized fewer DSN forms than the parser. A connection string matching no supported format was not masked at all. The masker now locates the credentials by position rather than by a pattern listing the network forms. See [Logging](../docs/user-guide/UsingTheGoWrapper.md).
 * `verifyInitialConnectionType` had no effect on an IP address or a custom domain, the two endpoint forms that cannot imply a role from their name, so the [Aurora Initial Connection Strategy Plugin](../docs/user-guide/using-plugins/UsingTheAuroraInitialConnectionStrategyPlugin.md) could not replace an out-of-date endpoint behind a CNAME ([Issue #588](https://github.com/aws/aws-advanced-go-wrapper/issues/588)).
 * `roundRobinHostWeightPairs` and `roundRobinDefaultWeight` were forwarded into the target driver's DSN instead of being consumed by the wrapper, so setting either one documented in [Reader Selection Strategies](../docs/user-guide/ReaderSelectionStrategies.md) made the database reject the connection.
 

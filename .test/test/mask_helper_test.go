@@ -156,3 +156,50 @@ func TestMaskSensitiveInfoFromDsn_MySQL_PasswordWithSpecialChars(t *testing.T) {
 	assert.True(t, strings.Contains(maskedDsn, "someUser:***@tcp("))
 	assert.False(t, strings.Contains(maskedDsn, "pass"))
 }
+
+// Every MySQL DSN form the parser accepts has to mask, because a form the parser reads and the masker does
+// not is a password in clear text in a log line.
+func TestMaskSensitiveInfoFromDsn_MySQL_EveryAcceptedForm(t *testing.T) {
+	tests := []struct {
+		name     string
+		dsn      string
+		expected string
+	}{
+		{"ipv6 network name", "user:topsecret@tcp6(db.example.com:3306)/mydb", "user:***@tcp6(db.example.com:3306)/mydb"},
+		{"at sign in password", "user:top@secret@tcp(localhost:3306)/mydb", "user:***@tcp(localhost:3306)/mydb"},
+		{"at sign in user", "us@er:topsecret@tcp(localhost:3306)/mydb", "us@er:***@tcp(localhost:3306)/mydb"},
+		{"empty user", ":topsecret@tcp(localhost:3306)/mydb", ":***@tcp(localhost:3306)/mydb"},
+		{"no database", "user:topsecret@tcp(localhost:3306)", "user:***@tcp(localhost:3306)"},
+		{"slash in password without database", "user:top/secret@tcp(localhost:3306)", "user:***@tcp(localhost:3306)"},
+		{"default network", "user:topsecret@/mydb", "user:***@/mydb"},
+		{"network without address", "user:topsecret@tcp/mydb", "user:***@tcp/mydb"},
+		{"custom network name", "user:topsecret@protocol(address)/mydb", "user:***@protocol(address)/mydb"},
+		{"at sign in a parameter", "user:topsecret@tcp(h:3306)/mydb?idpUsername=a@b.com", "user:***@tcp(h:3306)/mydb?idpUsername=a@b.com"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			masked := property_util.MaskSensitiveInfoFromDsn(tt.dsn)
+			assert.Equal(t, tt.expected, masked)
+			assert.NotContains(t, masked, "topsecret")
+			assert.NotContains(t, masked, "top/secret")
+			assert.NotContains(t, masked, "top@secret")
+		})
+	}
+}
+
+// A connection string the parser does not recognize still reaches error messages, so it has to be masked
+// even though where its password ends is unknown.
+func TestMaskSensitiveInfoFromDsn_UnrecognizedFormat(t *testing.T) {
+	// A secret can sit in a credentials prefix or in a parameter, and an unrecognized string reaches error
+	// messages either way, so both are masked.
+	assert.Equal(t, "jack:***@pg.example.com:5432/mydb",
+		property_util.MaskSensitiveInfoFromDsn("jack:topsecret@pg.example.com:5432/mydb"))
+	assert.Equal(t, "pg.example.com:5432/mydb?password=***",
+		property_util.MaskSensitiveInfoFromDsn("pg.example.com:5432/mydb?password=topsecret"))
+	assert.Equal(t, "pg.example.com:5432/mydb?idpPassword=***",
+		property_util.MaskSensitiveInfoFromDsn("pg.example.com:5432/mydb?idpPassword=topsecret"))
+	// A string carrying no credentials is left alone.
+	assert.Equal(t, "pg.example.com:5432/mydb",
+		property_util.MaskSensitiveInfoFromDsn("pg.example.com:5432/mydb"))
+}
