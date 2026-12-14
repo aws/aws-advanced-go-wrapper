@@ -30,6 +30,18 @@ The AWS Advanced Go Wrapper also works with RDS provided databases that are not 
 
 Please visit [this page](docs/user-guide/UsingTheGoWrapper.md#using-the-aws-advanced-go-wrapper-with-plain-rds-databases) for more information.
 
+### Aurora DB cluster groups and Aurora data groups (preview)
+
+The wrapper recognizes the endpoints of [DB cluster groups for Aurora](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups.html) and [Aurora data groups](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/aurora-data-groups.html). Both features are in preview.
+
+Neither endpoint leads to a fixed set of database instances. A DB cluster group routing endpoint leads to an AWS-managed routing layer that sends each statement to the member cluster that holds the data. A data group endpoint follows its data group when the data group moves to another DB cluster.
+
+Plugins that depend on the cluster topology, such as `failover`, `efm`, `readWriteSplitting`, `bg` and `initialConnection`, are not compatible with either endpoint. Set `plugins` explicitly when you connect to one, because the defaults are `auroraConnectionTracker,failover,efm`.
+
+The routing layer closes every connection 12 hours after it opens. The [Connection Lifetime Plugin](./docs/user-guide/using-plugins/UsingTheConnectionLifetimePlugin.md) retires connections before that limit. IAM database authentication is not available yet at the routing endpoint, so connect to a member cluster to use the `iam`, `federatedAuth` and `okta` plugins, as described in [IAM Authentication Plugin](./docs/user-guide/using-plugins/UsingTheIamAuthenticationPlugin.md#aurora-data-groups-and-db-cluster-groups).
+
+See [Database URL Types Compatibility](./docs/user-guide/CompatibilityEndpoints.md#aurora-data-group-and-db-cluster-group-endpoints) for each plugin, and [Database Dialects](./docs/user-guide/DatabaseDialects.md#db-cluster-group-routing-endpoints) for the dialect the wrapper selects.
+
 ## Getting Started
 
 For more information on how to download the AWS Advanced Go Wrapper, minimum requirements to use it,
@@ -55,6 +67,10 @@ Support for Blue/Green deployments using the AWS Advanced Go Wrapper requires sp
 - Supported Aurora MySQL Versions: Engine Release `3.07` and above.
 
 Please note that Aurora Global Database and RDS Multi-AZ clusters with Blue/Green deployments are not currently supported. For detailed information on using Blue/Green and supported database versions, refer to the [Blue/Green Deployment Plugin Documentation](./docs/user-guide/using-plugins/UsingTheBlueGreenPlugin.md).
+
+#### Aurora Data Groups and DB Cluster Groups
+
+Topology-based plugins are not compatible with these endpoints. See [Aurora DB cluster groups and Aurora data groups](#aurora-db-cluster-groups-and-aurora-data-groups-preview).
 
 ## Getting Help and Opening Issues
 

@@ -204,6 +204,19 @@ func (m *RdsMySQLDatabaseDialect) IsBlueGreenStatusAvailable(conn driver.Conn) b
 	return utils.CheckExistenceQueries(conn, topologyTableExistQuery)
 }
 
+// AuroraDbClusterGroupMySQLDatabaseDialect is suitable for the routing endpoints of an Aurora MySQL DB cluster group.
+//
+// The router forwards each statement on a mapped database to a member cluster, so a probe describes the member rather
+// than the router. There are no update candidates, and the host list stays the routing endpoint instead of a member's
+// instances.
+type AuroraDbClusterGroupMySQLDatabaseDialect struct {
+	RdsMySQLDatabaseDialect
+}
+
+func (m *AuroraDbClusterGroupMySQLDatabaseDialect) GetDialectUpdateCandidates() []string {
+	return []string{}
+}
+
 type AuroraMySQLDatabaseDialect struct {
 	MySQLDatabaseDialect
 }
