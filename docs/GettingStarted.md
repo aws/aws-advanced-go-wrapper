@@ -46,9 +46,9 @@ For more detailed information about how to use and configure the AWS Advanced Go
 
 If you use an AI coding assistant (Kiro, Cursor, Claude Code, GitHub Copilot, ChatGPT, Amazon Bedrock, etc.), you can use the wrapper's configuration assistant skill to help build, review, or troubleshoot your wrapper configuration.
 
-The skill is a single self-contained markdown file: [`GO-WRAPPER-CONFIGURATION-ASSISTANT.md`](./GO-WRAPPER-CONFIGURATION-ASSISTANT.md). It covers every plugin, parameter, default value, dialect, failover mode, and compatibility constraint of the 2026-10-09 release, which modules and versions each feature needs, and recipes for `database/sql` with the pgx and MySQL driver modules and for Bun, so the AI can answer configuration questions without access to the wrapper source.
+The skill is a single self-contained markdown file: [`GO-WRAPPER-CONFIGURATION-ASSISTANT.md`](./GO-WRAPPER-CONFIGURATION-ASSISTANT.md). It covers every plugin, parameter, default value, dialect, failover mode, and compatibility constraint of the 2026-12-15 release, which modules and versions each feature needs, and recipes for `database/sql` with the pgx and MySQL driver modules and for Bun, so the AI can answer configuration questions without access to the wrapper source.
 
-The file follows the [Agent Skills](https://agentskills.io) format. It is large: about 132,000 tokens on Claude Opus 5.5 (other models count tokens differently), and the AI receives it again with every message. Tools that cache the system prompt handle it far more cheaply than tools that resend it in full each time.
+The file follows the [Agent Skills](https://agentskills.io) format. It is large: about 360 KB, which is roughly 145,000 tokens (models count tokens differently, so treat that as an estimate), and the AI receives it again with every message. Tools that cache the system prompt handle it far more cheaply than tools that resend it in full each time.
 
 ### Quick start
 
@@ -106,4 +106,4 @@ After an Aurora failover my Go service gets "The active SQL connection has chang
 connection failure. Please re-configure session state if required." What should my code do?
 ```
 
-The skill targets the 2026-10-09 release and avoids guessing: if it doesn't know something, it says so and points you at the official docs.
+The skill targets the 2026-12-15 release and avoids guessing: if it doesn't know something, it says so and points you at the official docs.
