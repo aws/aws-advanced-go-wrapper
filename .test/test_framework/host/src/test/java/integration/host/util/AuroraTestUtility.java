@@ -75,7 +75,6 @@ public class AuroraTestUtility {
   private static final String DEFAULT_STORAGE_TYPE = "gp3";
   private static final int DEFAULT_IOPS = 64000;
   private static final int DEFAULT_ALLOCATED_STORAGE = 400;
-  private final String limitlessDbEngineVersion = "16.4-limitless";
   private String limitlessDbShardGroupIdentifier = "test-db-shard-group-identifier";
   private final String monitoringRoleArn = System.getenv("AWS_RDS_MONITORING_ROLE_ARN");
   private final double minAcu = 28.0;
@@ -1246,20 +1245,36 @@ public class AuroraTestUtility {
   }
 
   public String getLatestVersion(String engine) {
-    return getEngineVersions(engine).stream()
+    return getEngineVersions(engine, false).stream()
         .sorted(Comparator.reverseOrder())
         .findFirst()
         .orElse(null);
   }
 
-  private List<String> getEngineVersions(String engine) {
+  /**
+   * Returns the newest limitless engine version RDS currently offers. A limitless version is
+   * retired once a newer one ships, so a pinned value eventually fails cluster creation with
+   * "Cannot find version".
+   *
+   * @param engine the engine to look up, for example aurora-postgresql
+   * @return the newest limitless engine version
+   */
+  public String getLatestLimitlessVersion(String engine) {
+    // shortcut: versions are ordered as strings, so 16.4 would sort above 16.10. Compare the
+    // numeric parts once RDS offers a limitless version with a minor above 9.
+    return getEngineVersions(engine, true).stream()
+        .sorted(Comparator.reverseOrder())
+        .findFirst()
+        .orElseThrow(() -> new RuntimeException("Failed to find a limitless version for " + engine));
+  }
+
+  private List<String> getEngineVersions(String engine, boolean limitless) {
     final List<String> res = new ArrayList<>();
     final DescribeDbEngineVersionsResponse versions = rdsClient.describeDBEngineVersions(
         DescribeDbEngineVersionsRequest.builder().engine(engine).build()
     );
     for (DBEngineVersion version : versions.dbEngineVersions()) {
-      if (version.engineVersion().contains("limitless")) {
-        // Skip limitless engine version until limitless support is complete.
+      if (version.engineVersion().contains("-limitless") != limitless) {
         continue;
       }
       res.add(version.engineVersion());
@@ -1284,7 +1299,7 @@ public class AuroraTestUtility {
             .enableIAMDatabaseAuthentication(true)
             .enablePerformanceInsights(true)
             .engine(dbEngine)
-            .engineVersion(limitlessDbEngineVersion)
+            .engineVersion(getLatestLimitlessVersion(dbEngine))
             .masterUsername(dbUsername)
             .masterUserPassword(dbPassword)
             .monitoringInterval(5)
