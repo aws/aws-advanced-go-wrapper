@@ -2,6 +2,37 @@
 
 All notable changes to this project will be documented in this file.
 
+# Release (2026-12-15)
+## General Highlights
+### :magic_wand: Added
+* [Connection Lifetime Plugin](./docs/user-guide/using-plugins/UsingTheConnectionLifetimePlugin.md) (`connectionLifetime`), which closes a physical connection or reconnects to the original host once it has been in use for `connectionLifetimeMs` ([PR #624](https://github.com/aws/aws-advanced-go-wrapper/pull/624)).
+* The `aurora-db-cluster-group-mysql` and `aurora-db-cluster-group-pg` dialects, which an [Aurora DB cluster group](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups.html) routing endpoint now resolves to, and recognition of DB cluster group and data group endpoints as their own URL types ([PR #630](https://github.com/aws/aws-advanced-go-wrapper/pull/630), [PR #623](https://github.com/aws/aws-advanced-go-wrapper/pull/623)).
+* A [configuration assistant](./docs/GO-WRAPPER-CONFIGURATION-ASSISTANT.md) for AI tools ([PR #611](https://github.com/aws/aws-advanced-go-wrapper/pull/611)).
+
+### :bug: Fixed
+* `verifyInitialConnectionType` had no effect on an IP address or a custom domain, so the [Aurora Initial Connection Strategy Plugin](./docs/user-guide/using-plugins/UsingTheAuroraInitialConnectionStrategyPlugin.md) could not replace an out-of-date endpoint behind a CNAME ([Issue #588](https://github.com/aws/aws-advanced-go-wrapper/issues/588), [PR #617](https://github.com/aws/aws-advanced-go-wrapper/pull/617)).
+* A MySQL DSN whose user or password contains `@` or `/`, whose parameter values carry both, or whose address is a bracketed IPv6 literal, had its credentials, host and port read from the wrong part of the string ([PR #629](https://github.com/aws/aws-advanced-go-wrapper/pull/629), [PR #635](https://github.com/aws/aws-advanced-go-wrapper/pull/635), [PR #637](https://github.com/aws/aws-advanced-go-wrapper/pull/637)).
+* `secretsManagerRegion` was discarded when the secret was given as a plain name rather than an ARN, so the [AWS Secrets Manager plugin](./docs/user-guide/using-plugins/UsingTheAwsSecretsManagerPlugin.md) built its client with no region ([PR #613](https://github.com/aws/aws-advanced-go-wrapper/pull/613)).
+* `roundRobinHostWeightPairs` and `roundRobinDefaultWeight` were forwarded into the target driver's DSN instead of being consumed by the wrapper ([PR #617](https://github.com/aws/aws-advanced-go-wrapper/pull/617)).
+
+### :crab: Changed
+* A statement's SQL is analyzed once per call instead of once per plugin that asks about it ([PR #618](https://github.com/aws/aws-advanced-go-wrapper/pull/618)).
+* Update various dependencies ([PR #614](https://github.com/aws/aws-advanced-go-wrapper/pull/614), [PR #620](https://github.com/aws/aws-advanced-go-wrapper/pull/620), [PR #622](https://github.com/aws/aws-advanced-go-wrapper/pull/622), [PR #633](https://github.com/aws/aws-advanced-go-wrapper/pull/633)).
+* Document how to contribute tests ([PR #616](https://github.com/aws/aws-advanced-go-wrapper/pull/616)).
+
+## Module Highlights
+* `https://github.com/aws/aws-advanced-go-wrapper/auth-helpers`: [v1.1.6](auth-helpers/CHANGELOG.md#116---2026-12-15)
+* `https://github.com/aws/aws-advanced-go-wrapper/aws-secrets-manager`: [v1.2.2](aws-secrets-manager/CHANGELOG.md#122---2026-12-15)
+* `https://github.com/aws/aws-advanced-go-wrapper/awssql/v2`: [v2.2.0](awssql/CHANGELOG.md#220---2026-12-15)
+* `https://github.com/aws/aws-advanced-go-wrapper/custom-endpoint`: [v1.1.2](custom-endpoint/CHANGELOG.md#112---2026-12-15)
+* `https://github.com/aws/aws-advanced-go-wrapper/federated-auth`: [v1.1.6](federated-auth/CHANGELOG.md#116---2026-12-15)
+* `https://github.com/aws/aws-advanced-go-wrapper/iam`: [v1.1.6](iam/CHANGELOG.md#116---2026-12-15)
+* `https://github.com/aws/aws-advanced-go-wrapper/mysql-driver`: [v1.2.2](mysql-driver/CHANGELOG.md#122---2026-12-15)
+* `https://github.com/aws/aws-advanced-go-wrapper/okta`: [v1.1.6](okta/CHANGELOG.md#116---2026-12-15)
+* `https://github.com/aws/aws-advanced-go-wrapper/otlp`: [v1.0.12](otlp/CHANGELOG.md#1012---2026-12-15)
+* `https://github.com/aws/aws-advanced-go-wrapper/pgx-driver`: [v1.2.2](pgx-driver/CHANGELOG.md#122---2026-12-15)
+* `https://github.com/aws/aws-advanced-go-wrapper/xray`: [v1.0.12](xray/CHANGELOG.md#1012---2026-12-15)
+
 # Release (2026-10-09)
 ## General Highlights
 ### :crab: Changed

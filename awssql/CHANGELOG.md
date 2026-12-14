@@ -4,23 +4,26 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/#semantic-versioning-200).
 
-## [Unreleased]
+## [2.2.0] - 2026-12-15
 ### :magic_wand: Added
-* [Connection Lifetime Plugin](../docs/user-guide/using-plugins/UsingTheConnectionLifetimePlugin.md) (`connectionLifetime`), which closes a physical connection or reconnects to the original host once it has been in use for `connectionLifetimeMs`.
+* [Connection Lifetime Plugin](../docs/user-guide/using-plugins/UsingTheConnectionLifetimePlugin.md) (`connectionLifetime`), which closes a physical connection or reconnects to the original host once it has been in use for `connectionLifetimeMs` ([PR #624](https://github.com/aws/aws-advanced-go-wrapper/pull/624)).
   * `InternalPooledConnectionProvider` evicts connections that the Connection Lifetime Plugin closes, so the pool closes an expired physical connection instead of reusing it. Custom providers can opt in by implementing `driver_infrastructure.ConnectionEvictor`.
-* `AwsWrapperError` has a `Cause` field and an `Unwrap` method, so `errors.Is` and `errors.As` can reach the error it wraps.
-* The `aurora-db-cluster-group-mysql` and `aurora-db-cluster-group-pg` dialects, which an [Aurora DB cluster group](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups.html) routing endpoint now resolves to. The wrapper no longer queries the router, and no longer promotes it to an Aurora dialect with a topology host list ([documentation](../docs/user-guide/DatabaseDialects.md#db-cluster-group-routing-endpoints)).
+* `AwsWrapperError` has a `Cause` field and an `Unwrap` method, so `errors.Is` and `errors.As` can reach the error it wraps ([PR #624](https://github.com/aws/aws-advanced-go-wrapper/pull/624)).
+* The `aurora-db-cluster-group-mysql` and `aurora-db-cluster-group-pg` dialects, which an [Aurora DB cluster group](https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/databaseclustergroups.html) routing endpoint now resolves to. The wrapper no longer queries the router, and no longer promotes it to an Aurora dialect with a topology host list ([documentation](../docs/user-guide/DatabaseDialects.md#db-cluster-group-routing-endpoints), [PR #630](https://github.com/aws/aws-advanced-go-wrapper/pull/630)).
+* Recognition of DB cluster group and data group endpoints, which are now identified as the `RDS_CLUSTER_GROUP_WRITER`, `RDS_CLUSTER_GROUP_READER`, `RDS_DATA_GROUP_WRITER` and `RDS_DATA_GROUP_READER` URL types rather than as a writer cluster endpoint ([PR #623](https://github.com/aws/aws-advanced-go-wrapper/pull/623)).
 
 ### :bug: Fixed
-* `verifyInitialConnectionType` had no effect on an IP address or a custom domain, the two endpoint forms that cannot imply a role from their name, so the [Aurora Initial Connection Strategy Plugin](../docs/user-guide/using-plugins/UsingTheAuroraInitialConnectionStrategyPlugin.md) could not replace an out-of-date endpoint behind a CNAME ([Issue #588](https://github.com/aws/aws-advanced-go-wrapper/issues/588)).
-* `roundRobinHostWeightPairs` and `roundRobinDefaultWeight` were forwarded into the target driver's DSN instead of being consumed by the wrapper, so setting either one documented in [Reader Selection Strategies](../docs/user-guide/ReaderSelectionStrategies.md) made the database reject the connection.
-* A MySQL DSN carrying an `@` in one parameter value and a `/` in a later one, such as the `idpUsername` and `iamIdpArn` pair the [Federated Auth Plugin](../docs/user-guide/using-plugins/UsingTheFederatedAuthPlugin.md) documents, had its credential boundary placed inside the parameter value, so the host came out empty and the connection failed ([PR #627](https://github.com/aws/aws-advanced-go-wrapper/pull/627)).
-* A MySQL DSN whose address is a literal IPv6 address, such as `tcp([de:ad:be:ef::ca:fe]:80)`, was split on the first colon, so neither the host nor the port was read correctly ([PR #627](https://github.com/aws/aws-advanced-go-wrapper/pull/627)).
+* `verifyInitialConnectionType` had no effect on an IP address or a custom domain, the two endpoint forms that cannot imply a role from their name, so the [Aurora Initial Connection Strategy Plugin](../docs/user-guide/using-plugins/UsingTheAuroraInitialConnectionStrategyPlugin.md) could not replace an out-of-date endpoint behind a CNAME ([Issue #588](https://github.com/aws/aws-advanced-go-wrapper/issues/588), [PR #617](https://github.com/aws/aws-advanced-go-wrapper/pull/617)).
+* `roundRobinHostWeightPairs` and `roundRobinDefaultWeight` were forwarded into the target driver's DSN instead of being consumed by the wrapper, so setting either one documented in [Reader Selection Strategies](../docs/user-guide/ReaderSelectionStrategies.md) made the database reject the connection ([PR #617](https://github.com/aws/aws-advanced-go-wrapper/pull/617)).
+* A MySQL DSN whose user or password contains `@` or `/` had its credentials, host and port read from the wrong part of the string, so the connection went to the wrong host or was refused. The boundary is now found by trying each candidate position and keeping the first whose remainder parses as a whole DSN ([PR #629](https://github.com/aws/aws-advanced-go-wrapper/pull/629), [PR #635](https://github.com/aws/aws-advanced-go-wrapper/pull/635)).
+* A MySQL DSN carrying an `@` in one parameter value and a `/` in a later one, such as the `idpUsername` and `iamIdpArn` pair the [Federated Auth Plugin](../docs/user-guide/using-plugins/UsingTheFederatedAuthPlugin.md) documents, had its credential boundary placed inside the parameter value, so the host came out empty and the connection failed ([PR #637](https://github.com/aws/aws-advanced-go-wrapper/pull/637)).
+* A MySQL DSN whose address is a literal IPv6 address, such as `tcp([de:ad:be:ef::ca:fe]:80)`, was split on the first colon, so neither the host nor the port was read correctly ([PR #637](https://github.com/aws/aws-advanced-go-wrapper/pull/637)).
 
 ### :crab: Changed
-* `verifyInitialConnectionType` now logs a warning on an unrecognized value, which is still treated as unset, and accepts `none` to decline verification on any endpoint. See [Endpoint Compatibility](../docs/user-guide/CompatibilityEndpoints.md).
-* An initial connection whose role cannot be verified within `initialConnectionRetryTimeoutMs` now fails instead of returning the unverified connection, when `verifyInitialConnectionType` is set. Where the role is implied by the endpoint name rather than by that parameter, the connection opened through the original endpoint is still returned, as before.
-* `verifyInitialConnectionType` on an IP address or custom domain requires `clusterInstanceHostPattern`, and fails immediately if it is unset rather than retrying for the full timeout.
+* `verifyInitialConnectionType` now logs a warning on an unrecognized value, which is still treated as unset, and accepts `none` to decline verification on any endpoint. See [Endpoint Compatibility](../docs/user-guide/CompatibilityEndpoints.md) ([PR #617](https://github.com/aws/aws-advanced-go-wrapper/pull/617)).
+* An initial connection whose role cannot be verified within `initialConnectionRetryTimeoutMs` now fails instead of returning the unverified connection, when `verifyInitialConnectionType` is set. Where the role is implied by the endpoint name rather than by that parameter, the connection opened through the original endpoint is still returned, as before ([PR #617](https://github.com/aws/aws-advanced-go-wrapper/pull/617)).
+* `verifyInitialConnectionType` on an IP address or custom domain requires `clusterInstanceHostPattern`, and fails immediately if it is unset rather than retrying for the full timeout ([PR #617](https://github.com/aws/aws-advanced-go-wrapper/pull/617)).
+* A statement's SQL is analyzed once per call instead of once per plugin that asks about it, and the result is available from `PluginService.GetLastSqlAnalysis()` ([PR #618](https://github.com/aws/aws-advanced-go-wrapper/pull/618)).
 
 ## [2.1.1] - 2026-10-09
 ### :crab: Changed
@@ -167,6 +170,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ## [1.0.0] - 2025-07-31
 * The Amazon Web Services (AWS) Advanced Go Wrapper allows an application to take advantage of the features of clustered Aurora databases.
 
+[2.2.0]: https://github.com/aws/aws-advanced-go-wrapper/releases/tag/awssql%2Fv2.2.0
 [2.1.1]: https://github.com/aws/aws-advanced-go-wrapper/releases/tag/awssql%2Fv2.1.1
 [2.1.0]: https://github.com/aws/aws-advanced-go-wrapper/releases/tag/awssql%2Fv2.1.0
 [2.0.3]: https://github.com/aws/aws-advanced-go-wrapper/releases/tag/awssql%2Fv2.0.3
