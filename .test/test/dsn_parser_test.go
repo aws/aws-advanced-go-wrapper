@@ -317,6 +317,35 @@ func TestParseDsnMySql(t *testing.T) {
 	assert.Equal(t, "https://someendpoint.com:3456", GetValueOrEmptyString(props, "customEndpoint"))
 }
 
+func TestParseDsnMySqlPasswordWithSpecialCharacters(t *testing.T) {
+	tests := []struct {
+		name     string
+		dsn      string
+		user     string
+		password string
+		host     string
+		port     string
+		database string
+	}{
+		{"at sign and slash", "user:p@ss/word@tcp(localhost:3306)/mydb", "user", "p@ss/word", "localhost", "3306", "mydb"},
+		{"at sign only", "user:p@ssword@tcp(db.example.com:3306)/mydb?tls=skip-verify", "user", "p@ssword", "db.example.com", "3306", "mydb"},
+		{"colon in password", "user:pa:ss@tcp(localhost:3306)/mydb", "user", "pa:ss", "localhost", "3306", "mydb"},
+		{"slash only", "user:pa/ss@tcp(localhost:3306)/mydb", "user", "pa/ss", "localhost", "3306", "mydb"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			props, err := property_util.ParseDsn(tt.dsn)
+			assert.NoError(t, err)
+			assert.Equal(t, "mysql", property_util.DRIVER_PROTOCOL.Get(props))
+			assert.Equal(t, tt.user, property_util.USER.Get(props))
+			assert.Equal(t, tt.password, property_util.PASSWORD.Get(props))
+			assert.Equal(t, tt.host, property_util.HOST.Get(props))
+			assert.Equal(t, tt.port, property_util.PORT.Get(props))
+			assert.Equal(t, tt.database, property_util.DATABASE.Get(props))
+		})
+	}
+}
+
 func TestParseDsnMySqlWithoutParams(t *testing.T) {
 	dsn := "someUser:somePassword@tcp(mydatabase.com:3306)/myDatabase"
 	props, err := property_util.ParseDsn(dsn)
