@@ -156,3 +156,50 @@ func TestMaskSensitiveInfoFromDsn_MySQL_PasswordWithSpecialChars(t *testing.T) {
 	assert.True(t, strings.Contains(maskedDsn, "someUser:***@tcp("))
 	assert.False(t, strings.Contains(maskedDsn, "pass"))
 }
+
+// The two DSN forms without a network or an address are documented in the parser, and both used to
+// keep the password in clear text in the error messages that quote the DSN.
+func TestMaskSensitiveInfoFromDsn_MySQL_WithoutNetworkOrAddress(t *testing.T) {
+	tests := []struct{ dsn, expected string }{
+		{"someUser:somePassword@/myDatabase", "someUser:***@/myDatabase"},
+		{"someUser:somePassword@tcp/myDatabase", "someUser:***@tcp/myDatabase"},
+		{"someUser:somePassword@tcp(mydatabase:3306)/myDatabase", "someUser:***@tcp(mydatabase:3306)/myDatabase"},
+		{"someUser:p@ss@word@/myDatabase", "someUser:***@/myDatabase"},
+		{"@/myDatabase", "@/myDatabase"},
+	}
+
+	for _, tt := range tests {
+		assert.Equal(t, tt.expected, property_util.MaskSensitiveInfoFromDsn(tt.dsn))
+	}
+}
+
+// The parser documents "host = pg.example.com dbname = mydb" as accepted, and libpq accepts spaces
+// around the equals sign, so the keyword-value masking has to match those too.
+func TestMaskSensitiveInfoFromDsn_PgxKeywordValue_SpacesAroundEquals(t *testing.T) {
+	tests := []struct{ dsn, expected string }{
+		{"host = h password = secret dbname = db", "host = h password=*** dbname = db"},
+		{"host=h password = secret", "host=h password=***"},
+		{"host=h password\t=\tsecret", "host=h password=***"},
+		{"host=h password = 'my secret' dbname=db", "host=h password=*** dbname=db"},
+		{"host = h dbname = db", "host = h dbname = db"},
+	}
+
+	for _, tt := range tests {
+		assert.Equal(t, tt.expected, property_util.MaskSensitiveInfoFromDsn(tt.dsn))
+	}
+}
+
+// A URL DSN with an unescaped '/' in the password does not parse, and an unparsable DSN is the one
+// an error message quotes back, so its credentials have to be masked by hand.
+func TestMaskSensitiveInfoFromDsn_PgxUrl_Unparsable(t *testing.T) {
+	tests := []struct{ dsn, expected string }{
+		{"postgres://someUser:pa/ss@myHost:5432/myDb", "postgres://someUser:***@myHost:5432/myDb"},
+		{"postgres://someUser:p@ss@word@myHost:5432/myDb", "postgres://someUser:***@myHost:5432/myDb"},
+		{"postgres://someUser:secret@myHost/myDb", "postgres://someUser:***@myHost/myDb"},
+		{"postgres://myHost/myDb", "postgres://myHost/myDb"},
+	}
+
+	for _, tt := range tests {
+		assert.Equal(t, tt.expected, property_util.MaskSensitiveInfoFromDsn(tt.dsn))
+	}
+}
