@@ -55,6 +55,7 @@ var (
 	//	user:pa ss@tcp(localhost:3306)/mydb
 	//	user:p@ss/word@tcp(localhost:3306)/mydb
 	//	user@unix(/tmp/mysql.sock)/mydb?loc=Local
+	//	user:password@tcp([de:ad:be:ef::ca:fe]:80)/mydb?timeout=90s
 	//	tcp(localhost:3306)/mydb?idpUsername=someone@example.com
 	//	user:password@tcp/mydb
 	//	user:password@/mydb
@@ -101,16 +102,27 @@ func splitMySqlCredentials(dsn string) (user, password, rest string, ok bool) {
 	return splitMySqlCredentialsAt(dsn, -1)
 }
 
+// isResolvableMySqlDsn reports whether dsn names a host the wrapper could actually connect to.
+func isResolvableMySqlDsn(dsn string) bool {
+	// Groups in declaration order: net, addr, dbname, params.
+	match := mySqlDsnPattern.FindStringSubmatch(dsn)
+	if match == nil {
+		return false
+	}
+	netName, addr := match[1], match[2]
+	return netName == "" || addr != "" || netName == "tcp" || netName == "unix"
+}
+
 // splitMySqlCredentialsAt splits dsn at the '@' at index at, or treats it as carrying no credentials when
 // at is negative, and reports whether what follows is a valid MySQL DSN.
 func splitMySqlCredentialsAt(dsn string, at int) (user, password, rest string, ok bool) {
 	if at < 0 {
-		return "", "", dsn, mySqlDsnPattern.MatchString(dsn)
+		return "", "", dsn, isResolvableMySqlDsn(dsn)
 	}
 	// An empty remainder matches the pattern, every group being optional, so a string ending in '@' would
 	// otherwise be read as credentials with no host at all.
 	rest = dsn[at+1:]
-	if rest == "" || !mySqlDsnPattern.MatchString(rest) {
+	if rest == "" || !isResolvableMySqlDsn(rest) {
 		return "", "", "", false
 	}
 	user, password, _ = strings.Cut(dsn[:at], ":")
@@ -444,17 +456,9 @@ func parsePgxKeywordValueSettings(dsn string) (*utils.RWMap[string, string], err
 
 // parseMySqlDsn parses a MySQL DSN. mySqlDsnPattern lists the accepted shapes.
 //
-// Two are parsed wrongly rather than rejected, both genuinely ambiguous in the grammar:
-//
-//   - A password holding both '@' and '/' in a DSN that omits the database name, such as
-//     user:p@ss/word@tcp(localhost:3306). The password's slash is the only one, so it reads as the database
-//     separator. Adding the trailing slash the grammar expects resolves it.
-//   - A bracketed IPv6 address such as tcp([de:ad:be:ef::ca:fe]:80), split on the first colon so neither
-//     host nor port comes out right. The target driver parses it correctly, and this predates the
-//     credentials handling here.
-//   - An '@' and a '/' inside one parameter value, such as ?x=a@b/c, where the text after the '@' is itself
-//     a whole DSN. The target driver rejects that string outright. Splitting the parameters off first would
-//     resolve it and would cost a password containing '?'.
+// Where a DSN is ambiguous, such as a parameter value that is itself a whole DSN, this agrees with the
+// target driver rather than guessing differently, which is what TestParseDsnMySqlMatchesTargetDriverTable
+// and TestParseDsnMySqlMatchesTargetDriver pin.
 func parseMySqlDsn(dsn string) (*utils.RWMap[string, string], error) {
 	properties := utils.NewRWMap[string, string]()
 	dsn = strings.TrimSpace(dsn)
@@ -484,10 +488,13 @@ func parseMySqlDsn(dsn string) (*utils.RWMap[string, string], error) {
 			}
 		case "addr":
 			if match != "" {
-				hostPortPair := strings.Split(match, ":")
-				properties.Put(HOST.Name, hostPortPair[0])
-				if len(hostPortPair) > 1 {
-					properties.Put(PORT.Name, hostPortPair[1])
+				host, port, err := net.SplitHostPort(match)
+				if err != nil {
+					host, port = match, ""
+				}
+				properties.Put(HOST.Name, strings.Trim(host, "[]"))
+				if port != "" {
+					properties.Put(PORT.Name, port)
 				}
 			}
 		case "dbname":

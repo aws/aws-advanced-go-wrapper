@@ -14,6 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### :bug: Fixed
 * `verifyInitialConnectionType` had no effect on an IP address or a custom domain, the two endpoint forms that cannot imply a role from their name, so the [Aurora Initial Connection Strategy Plugin](../docs/user-guide/using-plugins/UsingTheAuroraInitialConnectionStrategyPlugin.md) could not replace an out-of-date endpoint behind a CNAME ([Issue #588](https://github.com/aws/aws-advanced-go-wrapper/issues/588)).
 * `roundRobinHostWeightPairs` and `roundRobinDefaultWeight` were forwarded into the target driver's DSN instead of being consumed by the wrapper, so setting either one documented in [Reader Selection Strategies](../docs/user-guide/ReaderSelectionStrategies.md) made the database reject the connection.
+* A MySQL DSN carrying an `@` in one parameter value and a `/` in a later one, such as the `idpUsername` and `iamIdpArn` pair the [Federated Auth Plugin](../docs/user-guide/using-plugins/UsingTheFederatedAuthPlugin.md) documents, had its credential boundary placed inside the parameter value, so the host came out empty and the connection failed ([PR #627](https://github.com/aws/aws-advanced-go-wrapper/pull/627)).
+* A MySQL DSN whose address is a literal IPv6 address, such as `tcp([de:ad:be:ef::ca:fe]:80)`, was split on the first colon, so neither the host nor the port was read correctly ([PR #627](https://github.com/aws/aws-advanced-go-wrapper/pull/627)).
 
 ### :crab: Changed
 * `verifyInitialConnectionType` now logs a warning on an unrecognized value, which is still treated as unset, and accepts `none` to decline verification on any endpoint. See [Endpoint Compatibility](../docs/user-guide/CompatibilityEndpoints.md).
