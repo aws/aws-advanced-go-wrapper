@@ -319,18 +319,26 @@ func CreateDatabaseUser(environment *TestEnvironment, user string, password stri
 		return func() {}, err
 	}
 
-	var create, grant, drop string
+	var create, drop string
+	var grants []string
 	switch engine {
 	case PG:
 		// Quoted so that a password containing '/' or '@' is taken literally.
 		create = fmt.Sprintf("CREATE ROLE %q LOGIN PASSWORD '%s'", user, password)
-		grant = fmt.Sprintf("GRANT CONNECT ON DATABASE %q TO %q",
-			environment.Info().DatabaseInfo.DefaultDbName, user)
+		grants = append(grants, fmt.Sprintf("GRANT CONNECT ON DATABASE %q TO %q",
+			environment.Info().DatabaseInfo.DefaultDbName, user))
+		if environment.Info().Request.Deployment == RDS_MULTI_AZ_CLUSTER {
+			// Identifying the connected instance calls rds_tools.show_topology(), and the schema
+			// exists only on a Multi-AZ cluster.
+			grants = append(grants, fmt.Sprintf("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA rds_tools TO %q", user))
+		}
 		drop = fmt.Sprintf("DROP ROLE IF EXISTS %q", user)
 	default:
 		create = fmt.Sprintf("CREATE USER '%s'@'%%' IDENTIFIED BY '%s'", user, password)
-		grant = fmt.Sprintf("GRANT ALL ON %s.* TO '%s'@'%%'",
-			environment.Info().DatabaseInfo.DefaultDbName, user)
+		grants = append(grants, fmt.Sprintf("GRANT ALL ON %s.* TO '%s'@'%%'",
+			environment.Info().DatabaseInfo.DefaultDbName, user))
+		// Identifying the connected instance reads mysql.rds_topology, which sits outside the default database.
+		grants = append(grants, fmt.Sprintf("GRANT SELECT ON mysql.* TO '%s'@'%%'", user))
 		drop = fmt.Sprintf("DROP USER IF EXISTS '%s'@'%%'", user)
 	}
 
@@ -345,8 +353,10 @@ func CreateDatabaseUser(environment *TestEnvironment, user string, password stri
 	if _, err = db.Exec(create); err != nil {
 		return cleanup, err
 	}
-	if _, err = db.Exec(grant); err != nil {
-		return cleanup, err
+	for _, grant := range grants {
+		if _, err = db.Exec(grant); err != nil {
+			return cleanup, err
+		}
 	}
 	return cleanup, nil
 }
