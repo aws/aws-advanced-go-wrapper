@@ -4,18 +4,18 @@ go 1.26.0
 
 require (
 	github.com/Shopify/toxiproxy v2.1.4+incompatible
-	github.com/aws/aws-advanced-go-wrapper/auth-helpers v1.1.6
-	github.com/aws/aws-advanced-go-wrapper/aws-secrets-manager v1.2.2
-	github.com/aws/aws-advanced-go-wrapper/awssql/v2 v2.2.0
+	github.com/aws/aws-advanced-go-wrapper/auth-helpers v1.1.6-rc
+	github.com/aws/aws-advanced-go-wrapper/aws-secrets-manager v1.2.2-rc
+	github.com/aws/aws-advanced-go-wrapper/awssql/v2 v2.2.0-rc
 	github.com/aws/aws-advanced-go-wrapper/bun-pg-driver v0.0.0
-	github.com/aws/aws-advanced-go-wrapper/custom-endpoint v1.1.2
-	github.com/aws/aws-advanced-go-wrapper/federated-auth v1.1.6
-	github.com/aws/aws-advanced-go-wrapper/iam v1.1.6
-	github.com/aws/aws-advanced-go-wrapper/mysql-driver v1.2.2
-	github.com/aws/aws-advanced-go-wrapper/okta v1.1.6
-	github.com/aws/aws-advanced-go-wrapper/otlp v1.0.12
-	github.com/aws/aws-advanced-go-wrapper/pgx-driver v1.2.2
-	github.com/aws/aws-advanced-go-wrapper/xray v1.0.12
+	github.com/aws/aws-advanced-go-wrapper/custom-endpoint v1.1.2-rc
+	github.com/aws/aws-advanced-go-wrapper/federated-auth v1.1.6-rc
+	github.com/aws/aws-advanced-go-wrapper/iam v1.1.6-rc
+	github.com/aws/aws-advanced-go-wrapper/mysql-driver v1.2.2-rc
+	github.com/aws/aws-advanced-go-wrapper/okta v1.1.6-rc
+	github.com/aws/aws-advanced-go-wrapper/otlp v1.0.12-rc
+	github.com/aws/aws-advanced-go-wrapper/pgx-driver v1.2.2-rc
+	github.com/aws/aws-advanced-go-wrapper/xray v1.0.12-rc
 	github.com/aws/aws-sdk-go-v2 v1.47.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.4
 	github.com/aws/aws-sdk-go-v2/service/rds v1.129.0

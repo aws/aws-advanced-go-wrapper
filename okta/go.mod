@@ -4,8 +4,8 @@ go 1.26.0
 
 require (
 	github.com/PuerkitoBio/goquery v1.13.0
-	github.com/aws/aws-advanced-go-wrapper/auth-helpers v1.1.6
-	github.com/aws/aws-advanced-go-wrapper/awssql/v2 v2.2.0
+	github.com/aws/aws-advanced-go-wrapper/auth-helpers v1.1.6-rc
+	github.com/aws/aws-advanced-go-wrapper/awssql/v2 v2.2.0-rc
 	github.com/aws/aws-sdk-go-v2 v1.47.0
 )
 
