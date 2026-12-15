@@ -18,6 +18,7 @@ package test
 
 import (
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 
@@ -895,4 +896,155 @@ func TestParseDsnMySqlMatchesTargetDriver(t *testing.T) {
 		}
 	}
 	assert.Greater(t, compared, 1000, "the cross-product should reach the target driver for most shapes")
+}
+
+// The DSNs below are the connection strings go-sql-driver/mysql pins in its own TestDSNParser
+// table, which is the complete set of shapes that driver documents as valid. The wrapper rebuilds
+// the DSN and hands it back to that driver, so for every one of them the wrapper must agree with
+// the driver about the user, the password, the network, the host, the port and the database.
+func TestParseDsnMySqlMatchesTargetDriverTable(t *testing.T) {
+	driverTableDsns := []string{
+		"username:password@protocol(address)/dbname?param=value",
+		"username:password@protocol(address)/dbname?param=value&columnsWithAlias=true",
+		"username:password@protocol(address)/dbname?param=value&columnsWithAlias=true&multiStatements=true",
+		"user@unix(/path/to/socket)/dbname?charset=utf8",
+		"user:password@tcp(localhost:5555)/dbname?charset=utf8&tls=true",
+		"user:password@tcp(localhost:5555)/dbname?charset=utf8mb4,utf8&tls=skip-verify",
+		"user:password@/dbname?loc=UTC&timeout=30s&readTimeout=1s&writeTimeout=1s&allowAllFiles=1" +
+			"&clientFoundRows=true&allowOldPasswords=TRUE&collation=utf8mb4_unicode_ci" +
+			"&maxAllowedPacket=16777216&tls=false&allowCleartextPasswords=true&parseTime=true&rejectReadOnly=true",
+		"user:password@/dbname?allowNativePasswords=false&checkConnLiveness=false&maxAllowedPacket=0&allowFallbackToPlaintext=true",
+		"user:p@ss(word)@tcp([de:ad:be:ef::ca:fe]:80)/dbname?loc=Local",
+		"/dbname",
+		"/dbname%2Fwithslash",
+		"@/",
+		"/",
+		"",
+		"user:p@/ssword@/",
+		"unix/?arg=%2Fsome%2Fpath.ext",
+		"tcp(127.0.0.1)/dbname",
+		"tcp(de:ad:be:ef::ca:fe)/dbname",
+		"user:password@/dbname?loc=UTC&timeout=30s&parseTime=true&timeTruncate=1h",
+		"foo:bar@tcp(192.168.1.50:3307)/baz?timeout=10s&connectionAttributes=program_name:MySQLGoDriver%2FTest,program_version:1.2.3",
+	}
+
+	for _, dsn := range driverTableDsns {
+		t.Run(dsn, func(t *testing.T) {
+			config, driverErr := mysql.ParseDSN(dsn)
+			require.NoError(t, driverErr, "the driver's own table must parse: %q", dsn)
+
+			props, err := property_util.ParseDsn(dsn)
+			require.NoError(t, err, "wrapper rejected a DSN the target driver accepts: %q", dsn)
+			require.NotNil(t, props)
+
+			assert.Equal(t, config.User, property_util.USER.Get(props), "user")
+			assert.Equal(t, config.Passwd, property_util.PASSWORD.Get(props), "password")
+			assert.Equal(t, config.DBName, property_util.DATABASE.Get(props), "database")
+
+			// The driver substitutes its own default address when the DSN omits one; the wrapper
+			// leaves host and port unset and lets PrepareDsn hand the bare network name back.
+			if !strings.Contains(dsn, "(") {
+				return
+			}
+			host, port, splitErr := net.SplitHostPort(config.Addr)
+			if splitErr != nil {
+				host, port = config.Addr, ""
+			}
+			assert.Equal(t, strings.Trim(host, "[]"), property_util.HOST.Get(props), "host")
+			if port != "" && strings.Contains(dsn, ":"+port+")") {
+				assert.Equal(t, port, property_util.PORT.Get(props), "port")
+			}
+		})
+	}
+}
+
+// A credential boundary must not land inside a parameter value. Each DSN below carries an '@' in
+// one parameter and a '/' in a later one, which is the order the federated-auth, Okta and Secrets
+// Manager property tables document.
+func TestParseDsnMySqlBoundaryNotInsideParameters(t *testing.T) {
+	tests := []struct{ name, dsn string }{
+		{"wrapper properties, at then slash", "user:password@tcp(h.example.com:3306)/mydb?clusterId=jimbob@example.com&secretsManagerSecretId=prod/db/creds"},
+		{"colon-free arn after an email", "user:password@tcp(h.example.com:3306)/mydb?idpUsername=jimbob@example.com&iamIdpArn=saml-provider/adfs"},
+		{"time zone after an email", "user:password@tcp(h.example.com:3306)/mydb?idpUsername=a@corp.com&loc=America/New_York"},
+		{"generic parameter pair", "user:password@tcp(h.example.com:3306)/mydb?x=a@b&y=c/d"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			props, err := property_util.ParseDsn(tt.dsn)
+			require.NoError(t, err)
+			assert.Equal(t, "user", property_util.USER.Get(props), "user")
+			assert.Equal(t, "password", property_util.PASSWORD.Get(props), "password")
+			assert.Equal(t, "h.example.com", property_util.HOST.Get(props), "host")
+			assert.Equal(t, "3306", property_util.PORT.Get(props), "port")
+			assert.Equal(t, "mydb", property_util.DATABASE.Get(props), "database")
+		})
+	}
+}
+
+// A literal IPv6 address carries colons of its own, so the address cannot be split on the first
+// one. The driver documents net.SplitHostPort as the function for this address form.
+func TestParseDsnMySqlIpv6Address(t *testing.T) {
+	tests := []struct{ name, dsn, host, port string }{
+		{"bracketed with a port", "user:password@tcp([de:ad:be:ef::ca:fe]:80)/mydb?timeout=90s", "de:ad:be:ef::ca:fe", "80"},
+		{"bracketed without a port", "user:password@tcp([de:ad:be:ef::ca:fe])/mydb", "de:ad:be:ef::ca:fe", ""},
+		{"loopback literal", "user:password@tcp([::1]:3306)/mydb", "::1", "3306"},
+		{"host name still splits", "user:password@tcp(h.example.com:3306)/mydb", "h.example.com", "3306"},
+		{"host name without a port", "user:password@tcp(h.example.com)/mydb", "h.example.com", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			props, err := property_util.ParseDsn(tt.dsn)
+			require.NoError(t, err)
+			assert.Equal(t, tt.host, property_util.HOST.Get(props), "host")
+			assert.Equal(t, tt.port, property_util.PORT.Get(props), "port")
+		})
+	}
+}
+
+func TestParseDsnMySqlFormerlyKnownWrongShapes(t *testing.T) {
+	tests := []struct{ name, dsn, user, password, host, port, database string }{
+		{
+			"password with @ and / when the database name is omitted",
+			"user:p@ss/word@tcp(localhost:3306)", "user", "p@ss/word", "localhost", "3306", "",
+		},
+		{
+			"bracketed IPv6 address",
+			"user:password@tcp([de:ad:be:ef::ca:fe]:80)/mydb?timeout=90s", "user", "password", "de:ad:be:ef::ca:fe", "80", "mydb",
+		},
+		{
+			"an @ and a / inside one parameter value",
+			"user:pass@tcp(h:3306)/mydb?x=a@b/c", "user", "pass", "h", "3306", "mydb",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			props, err := property_util.ParseDsn(tt.dsn)
+			require.NoError(t, err)
+			assert.Equal(t, tt.user, property_util.USER.Get(props), "user")
+			assert.Equal(t, tt.password, property_util.PASSWORD.Get(props), "password")
+			assert.Equal(t, tt.host, property_util.HOST.Get(props), "host")
+			assert.Equal(t, tt.port, property_util.PORT.Get(props), "port")
+			assert.Equal(t, tt.database, property_util.DATABASE.Get(props), "database")
+		})
+	}
+}
+
+// A network name with no address resolves only for tcp and unix.
+func TestGetProtocolRejectsBareUnresolvableNetwork(t *testing.T) {
+	for _, dsn := range []string{"user:pass@mynet/mydb", "user:pass@protocol/mydb"} {
+		_, driverErr := mysql.ParseDSN(dsn)
+		require.Error(t, driverErr, "the target driver must reject %q for this test to mean anything", dsn)
+
+		_, err := property_util.GetProtocol(dsn)
+		assert.Error(t, err, "a bare network name with no default address is not a MySQL DSN: %q", dsn)
+	}
+
+	// The same network names carry credentials correctly once the DSN states an address.
+	for _, dsn := range []string{"user:pass@mynet(h:3306)/mydb", "user:pass@tcp6(h:3306)/mydb"} {
+		props, err := property_util.ParseDsn(dsn)
+		require.NoError(t, err)
+		assert.Equal(t, "user", property_util.USER.Get(props), "user for %q", dsn)
+		assert.Equal(t, "pass", property_util.PASSWORD.Get(props), "password for %q", dsn)
+		assert.Equal(t, "h", property_util.HOST.Get(props), "host for %q", dsn)
+	}
 }
