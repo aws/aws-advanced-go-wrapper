@@ -53,18 +53,69 @@ var (
 	//	user:password@tcp(localhost:5555)/mydb?tls=skip-verify&autocommit=true
 	//	user:password@tcp(mydb.cluster-abc.us-east-2.rds.amazonaws.com:3306)/mydb
 	//	user:pa ss@tcp(localhost:3306)/mydb
+	//	user:p@ss/word@tcp(localhost:3306)/mydb
 	//	user@unix(/tmp/mysql.sock)/mydb?loc=Local
-	//	user:password@tcp([de:ad:be:ef::ca:fe]:80)/mydb?timeout=90s
+	//	tcp(localhost:3306)/mydb?idpUsername=someone@example.com
 	//	user:password@tcp/mydb
 	//	user:password@/mydb
 	//	/mydb
 	//	/
+	//
+	// The exhaustive set is the TestParseDsnMySql* and TestGetProtocolSupportedFormats cases in
+	// .test/test/dsn_parser_test.go. Change this pattern against those rather than against the list above.
+	//
+	// 'net' excludes '@' so a boundary landing inside a password cannot pass by reading the rest of the
+	// credentials as a network name. Narrowing any other group would cost a DSN the target driver accepts.
 	mySqlDsnPattern = regexp.MustCompile(`^` + // credentials are split off by splitMySqlCredentials, so [user[:password]@] is not matched here
-		`(?:(?P<net>[^()/:?]+)?(?:\((?P<addr>[^\)]*)\))?)?` + // [net[(addr)]]
+		`(?:(?P<net>[^()/:?@]+)?(?:\((?P<addr>[^\)]*)\))?)?` + // [net[(addr)]]
 		`(?:/(?P<dbname>[^?]*))?` + // [/dbname] - made optional
 		`(?:\?(?P<params>.*))?` + // [?param1=value1&paramN=valueN]
 		`$`)
 )
+
+// splitMySqlCredentials removes an optional "user[:password]@" prefix from a MySQL DSN and returns the rest
+// of the string, which mySqlDsnPattern matches in full. ok is false when dsn is not a MySQL DSN.
+//
+// Neither a user name nor a password is escaped, so either may hold every character the grammar uses as a
+// delimiter. The database name follows the last slash, so each slash is tried from the right and the first
+// whose remainder is a whole DSN wins. One slash is not enough on its own, because a parameter value may
+// hold a slash too. With no slash at all the '@' positions are tried from the left, so an '@'
+// inside a parameter value loses to the real boundary ahead of it. The credentials split at the first ':',
+// since a password may contain one.
+func splitMySqlCredentials(dsn string) (user, password, rest string, ok bool) {
+	for slash := strings.LastIndexByte(dsn, '/'); slash >= 0; slash = strings.LastIndexByte(dsn[:slash], '/') {
+		if user, password, rest, ok := splitMySqlCredentialsAt(dsn, strings.LastIndexByte(dsn[:slash], '@')); ok {
+			return user, password, rest, true
+		}
+	}
+
+	for at := 0; at < len(dsn); at++ {
+		if dsn[at] != '@' {
+			continue
+		}
+		if user, password, rest, ok := splitMySqlCredentialsAt(dsn, at); ok {
+			return user, password, rest, true
+		}
+	}
+
+	return splitMySqlCredentialsAt(dsn, -1)
+}
+
+// splitMySqlCredentialsAt splits dsn at the '@' at index at, or treats it as carrying no credentials when
+// at is negative, and reports whether what follows is a valid MySQL DSN.
+func splitMySqlCredentialsAt(dsn string, at int) (user, password, rest string, ok bool) {
+	if at < 0 {
+		return "", "", dsn, mySqlDsnPattern.MatchString(dsn)
+	}
+	// An empty remainder matches the pattern, every group being optional, so a string ending in '@' would
+	// otherwise be read as credentials with no host at all.
+	rest = dsn[at+1:]
+	if rest == "" || !mySqlDsnPattern.MatchString(rest) {
+		return "", "", "", false
+	}
+	user, password, _ = strings.Cut(dsn[:at], ":")
+	return user, password, rest, true
+}
 
 func GetHostsFromDsn(dsn string, isSingleWriterDsn bool) (hostInfoList []*host_info_util.HostInfo, err error) {
 	// check if valid dsn... if not return empty hostlist
@@ -231,8 +282,8 @@ func isDsnMySql(dsn string) bool {
 	if isDsnPgxKeyValueString(dsn) {
 		return false
 	}
-	_, _, _, rest := splitMySqlCredentials(dsn)
-	return mySqlDsnPattern.MatchString(rest)
+	_, _, _, ok := splitMySqlCredentials(dsn)
+	return ok
 }
 
 func parsePgxURLSettings(connString string) (*utils.RWMap[string, string], error) {
@@ -391,28 +442,38 @@ func parsePgxKeywordValueSettings(dsn string) (*utils.RWMap[string, string], err
 	return properties, nil
 }
 
+// parseMySqlDsn parses a MySQL DSN. mySqlDsnPattern lists the accepted shapes.
+//
+// Two are parsed wrongly rather than rejected, both genuinely ambiguous in the grammar:
+//
+//   - A password holding both '@' and '/' in a DSN that omits the database name, such as
+//     user:p@ss/word@tcp(localhost:3306). The password's slash is the only one, so it reads as the database
+//     separator. Adding the trailing slash the grammar expects resolves it.
+//   - A bracketed IPv6 address such as tcp([de:ad:be:ef::ca:fe]:80), split on the first colon so neither
+//     host nor port comes out right. The target driver parses it correctly, and this predates the
+//     credentials handling here.
+//   - An '@' and a '/' inside one parameter value, such as ?x=a@b/c, where the text after the '@' is itself
+//     a whole DSN. The target driver rejects that string outright. Splitting the parameters off first would
+//     resolve it and would cost a password containing '?'.
 func parseMySqlDsn(dsn string) (*utils.RWMap[string, string], error) {
 	properties := utils.NewRWMap[string, string]()
 	dsn = strings.TrimSpace(dsn)
 
-	// Like go-sql-driver/mysql, take the last '/' as the start of the database name and the last '@'
-	// before it as the end of the credentials, so that a password may itself contain '@' or '/'.
-	user, password, hasPassword, rest := splitMySqlCredentials(dsn)
-
-	matches := mySqlDsnPattern.FindStringSubmatch(rest)
-	if matches == nil {
+	user, password, rest, ok := splitMySqlCredentials(dsn)
+	if !ok {
 		return nil, error_util.NewDsnParsingError(
 			error_util.GetMessage("DsnParser.invalidDsn", MaskSensitiveInfoFromDsn(dsn)))
 	}
+
 	if user != "" {
 		properties.Put(USER.Name, user)
 	}
-	if hasPassword && password != "" {
+	if password != "" {
 		properties.Put(PASSWORD.Name, password)
 	}
 
 	names := mySqlDsnPattern.SubexpNames()
-	for i, match := range matches {
+	for i, match := range mySqlDsnPattern.FindStringSubmatch(rest) {
 		if i == 0 || names[i] == "" {
 			continue
 		}
@@ -449,23 +510,6 @@ func parseMySqlDsn(dsn string) (*utils.RWMap[string, string], error) {
 
 	properties.Put(DRIVER_PROTOCOL.Name, MYSQL_DRIVER_PROTOCOL)
 	return properties, nil
-}
-
-// splitMySqlCredentials splits "user[:password]@rest" into its parts. When the DSN has no credentials, rest is the
-// whole DSN. The last '/' marks the database name and the last '@' before it ends the credentials.
-func splitMySqlCredentials(dsn string) (user string, password string, hasPassword bool, rest string) {
-	slash := strings.LastIndex(dsn, "/")
-	if slash < 0 {
-		slash = len(dsn)
-	}
-	at := strings.LastIndex(dsn[:slash], "@")
-	if at < 0 {
-		return "", "", false, dsn
-	}
-	credentials := dsn[:at]
-	rest = dsn[at+1:]
-	user, password, hasPassword = strings.Cut(credentials, ":")
-	return user, password, hasPassword, rest
 }
 
 func parseDSNParams(properties *utils.RWMap[string, string], params string) error {

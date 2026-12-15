@@ -23,7 +23,9 @@ import (
 
 	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/host_info_util"
 	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/property_util"
+	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestGetHostsFromDsnWithPgxDsnUrl(t *testing.T) {
@@ -788,4 +790,109 @@ func TestParseDsnKeywordValueUnterminatedQuoteEndingInBackslash(t *testing.T) {
 	_, err := property_util.ParseDsn(`host=h password='secret\`)
 
 	assert.Error(t, err)
+}
+
+// An '@' in one parameter value and a '/' in a later one is the order the federated-auth and Okta parameter
+// tables document, since idpUsername is an email address and iamIdpArn ends in "saml-provider/...". The
+// credentials end at the '@' separating them from the network address, not at one inside a parameter value.
+func TestParseDsnMySqlCredentialBoundary(t *testing.T) {
+	tests := []struct {
+		name     string
+		dsn      string
+		user     string
+		password string
+		host     string
+		port     string
+		database string
+	}{
+		{
+			"at in a parameter, slash in a later parameter",
+			"user:password@tcp(h.example.com:3306)/mydb?idpUsername=jimbob@example.com&iamIdpArn=arn:aws:iam::1:saml-provider/adfs",
+			"user", "password", "h.example.com", "3306", "mydb",
+		},
+		{
+			"at in a parameter, url in a later parameter",
+			"user:password@tcp(h.example.com:3306)/mydb?idpUsername=jimbob@example.com&idpEndpoint=https://example.okta.com",
+			"user", "password", "h.example.com", "3306", "mydb",
+		},
+		{
+			"at in a parameter, no credentials of its own",
+			"tcp(h.example.com:3306)/mydb?idpUsername=jimbob@example.com&iamIdpArn=arn:aws:iam::1:saml-provider/adfs",
+			"", "", "h.example.com", "3306", "mydb",
+		},
+		{
+			// Issue #587 pins a space in the password; the user half has no case of its own.
+			"space in the user name",
+			"us er:pass@tcp(myhost:3306)/db?parseTime=true", "us er", "pass", "myhost", "3306", "db",
+		},
+		{
+			"parenthesis in the password, no address",
+			"user:pa(ss@tcp/mydb", "user", "pa(ss", "", "", "mydb",
+		},
+		{
+			"parenthesis in the password, default network",
+			"user:pa(ss@/mydb", "user", "pa(ss", "", "", "mydb",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			props, err := property_util.ParseDsn(tt.dsn)
+			require.NoError(t, err)
+			require.NotNil(t, props)
+			assert.Equal(t, "mysql", property_util.DRIVER_PROTOCOL.Get(props))
+			assert.Equal(t, tt.user, property_util.USER.Get(props))
+			assert.Equal(t, tt.password, property_util.PASSWORD.Get(props))
+			assert.Equal(t, tt.host, property_util.HOST.Get(props))
+			assert.Equal(t, tt.port, property_util.PORT.Get(props))
+			assert.Equal(t, tt.database, property_util.DATABASE.Get(props))
+		})
+	}
+}
+
+// The wrapper rebuilds the DSN and hands it back to the target driver, so a disagreement about where the
+// credentials end is a connection that fails or authenticates as the wrong user. Rather than pin expected
+// values by hand, this compares against go-sql-driver/mysql over a cross-product of the components that
+// make the boundary ambiguous, for every shape both parsers accept.
+func TestParseDsnMySqlMatchesTargetDriver(t *testing.T) {
+	users := []string{"user", "u(1", "us@er", "", "u:x"}
+	passwords := []string{"pass", "p(w", "p@ss/word", "pa/ss", "p?w", ""}
+	networks := []string{"tcp(h:3306)", "tcp", "", "unix(/tmp/s.sock)"}
+	databases := []string{"mydb", "my(db)", ""}
+	parameters := []string{"", "?x=1", "?x=a@b/c", "?idpUsername=a@b.com"}
+
+	compared := 0
+	for _, user := range users {
+		for _, password := range passwords {
+			for _, network := range networks {
+				for _, database := range databases {
+					for _, parameter := range parameters {
+						credentials := ""
+						if user != "" || password != "" {
+							credentials = user
+							if password != "" {
+								credentials += ":" + password
+							}
+							credentials += "@"
+						}
+						dsn := credentials + network + "/" + database + parameter
+
+						// Only shapes the target driver accepts are comparable; the wrapper deliberately
+						// accepts more, and those have their own cases above.
+						config, driverErr := mysql.ParseDSN(dsn)
+						if driverErr != nil {
+							continue
+						}
+						compared++
+
+						props, err := property_util.ParseDsn(dsn)
+						require.NoError(t, err, "wrapper rejected a DSN the target driver accepts: %q", dsn)
+						require.NotNil(t, props, "wrapper returned no properties for %q", dsn)
+						assert.Equal(t, config.User, property_util.USER.Get(props), "user for %q", dsn)
+						assert.Equal(t, config.Passwd, property_util.PASSWORD.Get(props), "password for %q", dsn)
+					}
+				}
+			}
+		}
+	}
+	assert.Greater(t, compared, 1000, "the cross-product should reach the target driver for most shapes")
 }

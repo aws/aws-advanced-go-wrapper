@@ -130,3 +130,74 @@ func TestBasicConnectivityFailoverReaderEndpoint(t *testing.T) {
 	assert.Nil(t, err)
 	assert.NotZero(t, instanceId)
 }
+
+// TestBasicConnectivityPasswordWithSpecialCharacters creates a database user per password shape and
+// connects as each one. Aurora rejects '/' and '@' in `MasterUserPassword`, so these shapes need a user
+// created inside the database, which is why no existing test reaches them. Parsing the password is not
+// enough either: the wrapper rebuilds the DSN before handing it to the target driver, so only a real
+// login shows the password survived.
+func TestBasicConnectivityPasswordWithSpecialCharacters(t *testing.T) {
+	defer test_utils.BasicCleanupAfterBasicSetup(t)()
+
+	environment, err := test_utils.GetCurrentTestEnvironment()
+	assert.Nil(t, err)
+	test_utils.SkipForTestEnvironmentFeatures(t, environment.Info().Request.Features, test_utils.LIMITLESS_DEPLOYMENT)
+
+	tests := []struct {
+		name     string
+		user     string
+		password string
+	}{
+		{"at sign in password", "e2e_dsn_at", "p@ssword1"},
+		{"at sign and slash in password", "e2e_dsn_atslash", "p@ss/word1"},
+		{"slash in password", "e2e_dsn_slash", "pa/ssword1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cleanup, err := test_utils.CreateDatabaseUser(environment, tt.user, tt.password)
+			assert.Nil(t, err)
+			defer cleanup()
+
+			dsn := test_utils.GetDsn(environment, map[string]string{
+				"user":     tt.user,
+				"password": tt.password,
+				"plugins":  "none",
+			})
+			db, err := test_utils.OpenDb(environment.Info().Request.Engine, dsn)
+			assert.Nil(t, err)
+			assert.NotNil(t, db)
+			defer func() { _ = db.Close() }()
+
+			instanceId, err := test_utils.ExecuteInstanceQueryDB(
+				environment.Info().Request.Engine, environment.Info().Request.Deployment, db)
+			assert.Nil(t, err)
+			assert.NotZero(t, instanceId)
+		})
+	}
+}
+
+// TestBasicConnectivityAtSignInParameterValue connects with an '@' in one parameter value and a '/' in a
+// later one, the shape the federated-auth and Okta parameter tables document. The plugin is not loaded,
+// since what is under test is whether the connection string still resolves to a host.
+func TestBasicConnectivityAtSignInParameterValue(t *testing.T) {
+	defer test_utils.BasicCleanupAfterBasicSetup(t)()
+
+	environment, err := test_utils.GetCurrentTestEnvironment()
+	assert.Nil(t, err)
+	test_utils.SkipForTestEnvironmentFeatures(t, environment.Info().Request.Features, test_utils.LIMITLESS_DEPLOYMENT)
+
+	dsn := test_utils.GetDsn(environment, map[string]string{
+		"plugins":     "none",
+		"idpUsername": "jimbob@example.com",
+		"iamIdpArn":   "arn:aws:iam::123456789012:saml-provider/adfs_example",
+	})
+	db, err := test_utils.OpenDb(environment.Info().Request.Engine, dsn)
+	assert.Nil(t, err)
+	assert.NotNil(t, db)
+	defer func() { _ = db.Close() }()
+
+	instanceId, err := test_utils.ExecuteInstanceQueryDB(
+		environment.Info().Request.Engine, environment.Info().Request.Deployment, db)
+	assert.Nil(t, err)
+	assert.NotZero(t, instanceId)
+}
