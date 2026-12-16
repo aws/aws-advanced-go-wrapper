@@ -108,6 +108,10 @@ description: Self-contained assistant for configuring the AWS Advanced Go Wrappe
 > - Core: `verifyInitialConnectionType` now works on an IP address or a
 >   custom domain, where it requires `clusterInstanceHostPattern`, and it
 >   accepts `none`. Up to v2.1.1 it had no effect on those hosts (§5.11).
+> - Core: a MySQL DSN whose user or password contains `@` or `/` now has
+>   its credentials, host and port read correctly. Up to v2.1.1 the
+>   boundary was taken from the wrong position, so the connection went to
+>   the wrong host or was refused (§12.1, §12.2).
 
 ---
 
