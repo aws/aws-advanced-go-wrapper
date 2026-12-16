@@ -138,3 +138,38 @@ func TestGetSeparateSqlStatementsStripsComments(t *testing.T) {
 	assert.Equal(t, []string{"select 1", "begin"}, utils.GetSeparateSqlStatements("select /* a */ 1; /* b */ begin"))
 	assert.Equal(t, []string{"select 1"}, utils.GetSeparateSqlStatements("select 1; /* only a comment */"))
 }
+
+func TestGetSeparateSqlStatementsKeepsSeparatorsInsideQuotesAndComments(t *testing.T) {
+	assert.Equal(t, []string{"select 'a;b'"}, utils.GetSeparateSqlStatements("select 'a;b'"))
+	assert.Equal(t, []string{`select "a;b"`}, utils.GetSeparateSqlStatements(`select "a;b"`))
+	assert.Equal(t, []string{"select `a;b`"}, utils.GetSeparateSqlStatements("select `a;b`"))
+	assert.Equal(t, []string{"select 'it''s; fine'"}, utils.GetSeparateSqlStatements("select 'it''s; fine'"))
+	assert.Equal(t, []string{"select 'a\\';b'"}, utils.GetSeparateSqlStatements("select 'a\\';b'"))
+	// A block comment is stripped, so the separator inside it never splits the query.
+	assert.Equal(t, []string{"select 1"}, utils.GetSeparateSqlStatements("select 1 /* a; b */"))
+	assert.Equal(t, []string{"select 1 -- a; b"}, utils.GetSeparateSqlStatements("select 1 -- a; b"))
+
+	// Statements that really are separate still split.
+	assert.Equal(t, []string{"begin", "update t set a = 1", "commit"},
+		utils.GetSeparateSqlStatements("begin; update t set a = 1; commit"))
+	assert.Equal(t, []string{"select 1", "select 'a;b'"},
+		utils.GetSeparateSqlStatements("select 1; select 'a;b'"))
+}
+
+func TestTransactionBoundaryIgnoresSeparatorsInsideQuotesAndComments(t *testing.T) {
+	// A COMMIT inside a string literal or a comment does not close a transaction.
+	assert.False(t, utils.DoesCloseTransaction(utils.CONN_QUERY_CONTEXT,
+		"INSERT INTO audit VALUES ('closed;commit')"))
+	assert.False(t, utils.DoesCloseTransaction(utils.CONN_QUERY_CONTEXT,
+		"select 1 /* note; commit */"))
+	assert.False(t, utils.DoesCloseTransaction(utils.CONN_QUERY_CONTEXT,
+		"select 1 -- note; commit"))
+	assert.False(t, utils.DoesOpenTransaction(utils.CONN_QUERY_CONTEXT,
+		"INSERT INTO audit VALUES ('opened;begin')"))
+
+	// The keyword as a statement of its own still counts.
+	assert.True(t, utils.DoesCloseTransaction(utils.CONN_QUERY_CONTEXT,
+		"INSERT INTO audit VALUES ('closed;commit'); commit"))
+	assert.True(t, utils.DoesOpenTransaction(utils.CONN_QUERY_CONTEXT,
+		"select 'a;begin'; begin"))
+}

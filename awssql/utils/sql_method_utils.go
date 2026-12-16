@@ -117,15 +117,104 @@ func parseMultiStatementQueries(query string) []string {
 		return []string{}
 	}
 
-	query = whitespaceRegexp.ReplaceAllString(query, " ")
+	statements := splitOnStatementSeparators(query)
+	result := make([]string, 0, len(statements))
+	for _, statement := range statements {
+		// Collapse the runs of whitespace a statement may span, as before.
+		statement = whitespaceRegexp.ReplaceAllString(statement, " ")
+		statement = strings.TrimSpace(statement)
+		if statement != "" {
+			result = append(result, statement)
+		}
+	}
+	return result
+}
 
-	// Check to see if the string only has blank spaces.
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return []string{}
+// splitOnStatementSeparators splits a query on the semicolons that separate
+// statements. A semicolon inside a quoted string, a quoted identifier or a
+// comment is part of that token, not a separator: `INSERT INTO t VALUES
+// ('a;commit')` is one statement, and its text must not be read as a COMMIT.
+func splitOnStatementSeparators(query string) []string {
+	var statements []string
+	var current strings.Builder
+	var quote rune
+	escaped := false
+	lineComment := false
+	blockComment := false
+	runes := []rune(query)
+
+	write := func(r rune) {
+		current.WriteRune(r)
 	}
 
-	return strings.Split(query, ";")
+	for i := 0; i < len(runes); i++ {
+		c := runes[i]
+
+		if lineComment {
+			write(c)
+			if c == '\n' {
+				lineComment = false
+			}
+			continue
+		}
+		if blockComment {
+			write(c)
+			if c == '*' && i+1 < len(runes) && runes[i+1] == '/' {
+				write('/')
+				i++
+				blockComment = false
+			}
+			continue
+		}
+		if quote != 0 {
+			write(c)
+			if escaped {
+				escaped = false
+				continue
+			}
+			switch c {
+			case '\\':
+				escaped = true
+			case quote:
+				quote = 0
+			}
+			continue
+		}
+
+		switch c {
+		case '\'', '"', '`':
+			quote = c
+			write(c)
+		case '-':
+			if i+1 < len(runes) && runes[i+1] == '-' {
+				write('-')
+				write('-')
+				i++
+				lineComment = true
+			} else {
+				write(c)
+			}
+		case '#':
+			write(c)
+			lineComment = true
+		case '/':
+			if i+1 < len(runes) && runes[i+1] == '*' {
+				write('/')
+				write('*')
+				i++
+				blockComment = true
+			} else {
+				write(c)
+			}
+		case ';':
+			statements = append(statements, current.String())
+			current.Reset()
+		default:
+			write(c)
+		}
+	}
+	statements = append(statements, current.String())
+	return statements
 }
 
 func doesStatementStartTransaction(statements []string) bool {
