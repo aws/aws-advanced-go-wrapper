@@ -138,3 +138,94 @@ func TestGetSeparateSqlStatementsStripsComments(t *testing.T) {
 	assert.Equal(t, []string{"select 1", "begin"}, utils.GetSeparateSqlStatements("select /* a */ 1; /* b */ begin"))
 	assert.Equal(t, []string{"select 1"}, utils.GetSeparateSqlStatements("select 1; /* only a comment */"))
 }
+
+func TestGetSeparateSqlStatementsKeepsSeparatorsInsideQuotesAndComments(t *testing.T) {
+	assert.Equal(t, []string{"select 'a;b'"}, utils.GetSeparateSqlStatements("select 'a;b'"))
+	assert.Equal(t, []string{`select "a;b"`}, utils.GetSeparateSqlStatements(`select "a;b"`))
+	assert.Equal(t, []string{"select `a;b`"}, utils.GetSeparateSqlStatements("select `a;b`"))
+	assert.Equal(t, []string{"select 'it''s; fine'"}, utils.GetSeparateSqlStatements("select 'it''s; fine'"))
+	assert.Equal(t, []string{"select 'a\\';b'"}, utils.GetSeparateSqlStatements("select 'a\\';b'"))
+	// A block comment is stripped, so the separator inside it never splits the query.
+	assert.Equal(t, []string{"select 1"}, utils.GetSeparateSqlStatements("select 1 /* a; b */"))
+	assert.Equal(t, []string{"select 1 -- a; b"}, utils.GetSeparateSqlStatements("select 1 -- a; b"))
+
+	// Statements that really are separate still split.
+	assert.Equal(t, []string{"begin", "update t set a = 1", "commit"},
+		utils.GetSeparateSqlStatements("begin; update t set a = 1; commit"))
+	assert.Equal(t, []string{"select 1", "select 'a;b'"},
+		utils.GetSeparateSqlStatements("select 1; select 'a;b'"))
+}
+
+func TestGetSeparateSqlStatementsFollowsTheDialect(t *testing.T) {
+	// MySQL needs whitespace after "--" before it starts a comment; PostgreSQL does not.
+	assert.Equal(t, []string{"select 1--2", "commit"},
+		utils.GetSeparateSqlStatementsForDialect("select 1--2; commit", utils.MySQLSqlDialect))
+	assert.Equal(t, []string{"select 1--2; commit"},
+		utils.GetSeparateSqlStatementsForDialect("select 1--2; commit", utils.PostgreSQLSqlDialect))
+
+	// A backslash escapes the next character in MySQL and is an ordinary character in PostgreSQL.
+	assert.Equal(t, []string{`INSERT INTO t VALUES ('C:\'); COMMIT`},
+		utils.GetSeparateSqlStatementsForDialect(`INSERT INTO t VALUES ('C:\'); COMMIT`, utils.MySQLSqlDialect))
+	assert.Equal(t, []string{`INSERT INTO t VALUES ('C:\')`, "COMMIT"},
+		utils.GetSeparateSqlStatementsForDialect(`INSERT INTO t VALUES ('C:\'); COMMIT`, utils.PostgreSQLSqlDialect))
+
+	// '#' starts a comment in MySQL and is an operator in PostgreSQL.
+	assert.Equal(t, []string{"SELECT data #> '{a,b}' FROM t; COMMIT"},
+		utils.GetSeparateSqlStatementsForDialect("SELECT data #> '{a,b}' FROM t; COMMIT", utils.MySQLSqlDialect))
+	assert.Equal(t, []string{"SELECT data #> '{a,b}' FROM t", "COMMIT"},
+		utils.GetSeparateSqlStatementsForDialect("SELECT data #> '{a,b}' FROM t; COMMIT", utils.PostgreSQLSqlDialect))
+
+	// PostgreSQL nests block comments, so the whole query is a comment.
+	assert.Empty(t,
+		utils.GetSeparateSqlStatementsForDialect("/* a /* b */ ; COMMIT */", utils.PostgreSQLSqlDialect))
+
+	// PostgreSQL dollar quoting.
+	assert.Equal(t, []string{"SELECT $$ a ; b $$", "COMMIT"},
+		utils.GetSeparateSqlStatementsForDialect("SELECT $$ a ; b $$; COMMIT", utils.PostgreSQLSqlDialect))
+
+	// The whitespace collapse runs after the split, so the newline still ends the line comment and the
+	// separator after it splits. Collapsing first would swallow the COMMIT.
+	assert.Equal(t, []string{"select 1 -- note", "commit"},
+		utils.GetSeparateSqlStatements("select 1 -- note\n; commit"))
+	assert.True(t, utils.DoesCloseTransaction(utils.CONN_QUERY_CONTEXT, "select 1 -- note\n; commit"))
+}
+
+func TestTransactionBoundaryFollowsTheDialect(t *testing.T) {
+	_, closesPg := utils.GetTransactionBoundaryForDialect(utils.PostgreSQLSqlDialect,
+		utils.CONN_QUERY_CONTEXT, nil, `INSERT INTO t VALUES ('C:\'); COMMIT`)
+	assert.True(t, closesPg)
+
+	_, closesMy := utils.GetTransactionBoundaryForDialect(utils.MySQLSqlDialect,
+		utils.CONN_QUERY_CONTEXT, nil, `INSERT INTO t VALUES ('C:\'); COMMIT`)
+	assert.False(t, closesMy)
+
+	opensPg, _ := utils.GetTransactionBoundaryForDialect(utils.PostgreSQLSqlDialect,
+		utils.CONN_QUERY_CONTEXT, nil, "SELECT 5 # 3; BEGIN")
+	assert.True(t, opensPg)
+
+	opensMy, _ := utils.GetTransactionBoundaryForDialect(utils.MySQLSqlDialect,
+		utils.CONN_QUERY_CONTEXT, nil, "SELECT 5 # 3; BEGIN")
+	assert.False(t, opensMy)
+
+	_, closesNested := utils.GetTransactionBoundaryForDialect(utils.PostgreSQLSqlDialect,
+		utils.CONN_QUERY_CONTEXT, nil, "/* a /* b */ ; COMMIT */")
+	assert.False(t, closesNested)
+}
+
+func TestTransactionBoundaryIgnoresSeparatorsInsideQuotesAndComments(t *testing.T) {
+	// A COMMIT inside a string literal or a comment does not close a transaction.
+	assert.False(t, utils.DoesCloseTransaction(utils.CONN_QUERY_CONTEXT,
+		"INSERT INTO audit VALUES ('closed;commit')"))
+	assert.False(t, utils.DoesCloseTransaction(utils.CONN_QUERY_CONTEXT,
+		"select 1 /* note; commit */"))
+	assert.False(t, utils.DoesCloseTransaction(utils.CONN_QUERY_CONTEXT,
+		"select 1 -- note; commit"))
+	assert.False(t, utils.DoesOpenTransaction(utils.CONN_QUERY_CONTEXT,
+		"INSERT INTO audit VALUES ('opened;begin')"))
+
+	// The keyword as a statement of its own still counts.
+	assert.True(t, utils.DoesCloseTransaction(utils.CONN_QUERY_CONTEXT,
+		"INSERT INTO audit VALUES ('closed;commit'); commit"))
+	assert.True(t, utils.DoesOpenTransaction(utils.CONN_QUERY_CONTEXT,
+		"select 'a;begin'; begin"))
+}

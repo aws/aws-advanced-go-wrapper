@@ -79,6 +79,14 @@ func (p *PartialPluginService) GetTargetDriverDialect() driver_infrastructure.Dr
 	return p.driverDialect
 }
 
+// GetSqlDialect reports the lexical SQL rules of the database in use.
+func (p *PartialPluginService) GetSqlDialect() utils.SqlDialect {
+	if provider, ok := p.GetDialect().(driver_infrastructure.SqlDialectProvider); ok {
+		return provider.GetSqlDialect()
+	}
+	return utils.MySQLSqlDialect
+}
+
 func (p *PartialPluginService) GetDialect() driver_infrastructure.DatabaseDialect {
 	return p.dialect
 }

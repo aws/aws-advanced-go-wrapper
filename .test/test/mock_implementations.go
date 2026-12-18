@@ -508,6 +508,12 @@ func (p *MockPluginService) GetDialect() driver_infrastructure.DatabaseDialect {
 	return nil
 }
 
+// GetSqlDialect reports the MySQL lexical rules, which is what the tests that do not care about the
+// dialect expect.
+func (p *MockPluginService) GetSqlDialect() utils.SqlDialect {
+	return utils.MySQLSqlDialect
+}
+
 func (p *MockPluginService) SetDialect(_ driver_infrastructure.DatabaseDialect) {}
 
 func (p *MockPluginService) UpdateDialect(_ driver.Conn) {}

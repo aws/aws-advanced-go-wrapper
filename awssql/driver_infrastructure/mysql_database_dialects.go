@@ -34,6 +34,11 @@ func (m *MySQLDatabaseDialect) GetDialectUpdateCandidates() []string {
 	return []string{GLOBAL_AURORA_MYSQL_DIALECT, AURORA_MYSQL_DIALECT, RDS_MYSQL_MULTI_AZ_CLUSTER_DIALECT, RDS_MYSQL_DIALECT}
 }
 
+// GetSqlDialect returns the MySQL lexical rules.
+func (m *MySQLDatabaseDialect) GetSqlDialect() utils.SqlDialect {
+	return utils.MySQLSqlDialect
+}
+
 func (m *MySQLDatabaseDialect) GetDefaultPort() int {
 	return 3306
 }

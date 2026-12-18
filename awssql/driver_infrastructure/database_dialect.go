@@ -18,6 +18,7 @@ package driver_infrastructure
 
 import (
 	"database/sql/driver"
+	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/utils"
 )
 
 type DatabaseDialect interface {
@@ -38,6 +39,12 @@ type DatabaseDialect interface {
 	GetSetCatalogQuery(catalog string) (string, error)
 	GetSetSchemaQuery(schema string) (string, error)
 	GetSetTransactionIsolationQuery(level TransactionIsolationLevel) (string, error)
+}
+
+// SqlDialectProvider is implemented by dialects that can describe the lexical rules of their SQL
+// dialect, so statement splitting follows the database in use rather than one shared rule set.
+type SqlDialectProvider interface {
+	GetSqlDialect() utils.SqlDialect
 }
 
 // TopologyDialect provides the SQL queries needed for topology operations.
