@@ -70,6 +70,25 @@ func TestMaskSensitiveInfoFromDsn_PgxUrl(t *testing.T) {
 	assert.Equal(t, len(dsnWithNoSensitiveInfo), len(maskedDsn))
 }
 
+func TestMaskSensitiveInfoFromDsn_PgxUrlPasswordWithAtAndSlash(t *testing.T) {
+	// url.Parse ends the userinfo at the first '@' and reads the rest of the password as the host, so
+	// this DSN used to mask only 'p' and to quote '55' as the host.
+	dsnWithAtAndSlash := "postgres://someUser:p@55/Zkq@myHost:5432/myDb"
+	assert.Equal(t, "postgres://someUser:***@myHost:5432/myDb", property_util.MaskSensitiveInfoFromDsn(dsnWithAtAndSlash))
+
+	dsnWithAtOnly := "postgres://someUser:p@ss@myHost:5432/myDb"
+	assert.Equal(t, "postgres://someUser:***@myHost:5432/myDb", property_util.MaskSensitiveInfoFromDsn(dsnWithAtOnly))
+
+	// The same DSN carrying a sensitive query parameter: both the credentials and the parameter are
+	// masked, and the address the message quotes is the real one.
+	dsnWithIdpPassword := "postgres://someUser:p@55/Zkq@myHost:5432/myDb?idpPassword=qp55Secret&sslmode=disable"
+	maskedDsn := property_util.MaskSensitiveInfoFromDsn(dsnWithIdpPassword)
+	assert.True(t, strings.Contains(maskedDsn, "someUser:***@myHost:5432/myDb"))
+	assert.True(t, strings.Contains(maskedDsn, "idpPassword=***"))
+	assert.False(t, strings.Contains(maskedDsn, "qp55Secret"))
+	assert.False(t, strings.Contains(maskedDsn, "p@55"))
+}
+
 func TestMaskSensitiveInfoFromDsn_MySQL(t *testing.T) {
 	dsnWithPass := "someUser:somePassword@tcp(mydatabase.cluster-xyz.us-east-2.rds.amazonaws.com:3306)/myDatabase?foo=bar&pop=snap&idpPassword=myIdpPassword"
 
