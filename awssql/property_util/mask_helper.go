@@ -36,7 +36,7 @@ func init() {
 	for k := range SENSITIVE_PROPERTIES {
 		keys = append(keys, regexp.QuoteMeta(k))
 	}
-	pgxKeywordValueRegexp = regexp.MustCompile(`\b(` + strings.Join(keys, "|") + `)=('(?:[^'\\]|\\.)*'|[^\s]*)`)
+	pgxKeywordValueRegexp = regexp.MustCompile(`\b(` + strings.Join(keys, "|") + `)\s*=\s*('(?:[^'\\]|\\.)*'|[^\s]*)`)
 }
 
 func maskSensitiveInfoFromPgxKeywordValue(dsn string) string {
@@ -73,55 +73,61 @@ func MaskSensitiveInfoFromDsn(dsn string) string {
 	return dsn
 }
 
+// A URL DSN whose password carries an unescaped '@' or '/' does not parse the way it reads: url.Parse
+// ends the userinfo at the first '@' and treats the rest of the password as the host, and that is
+// exactly the DSN an error message quotes back at the user. Mask the credentials by hand instead,
+// with the password running to the last '@' before the query string.
+var pgxUrlUserInfoRegexp = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9+.\-]*://)([^:@/?]*):([^?]*)@`)
+
 func maskSensitiveInfoFromPgxUrl(dsn string) string {
-	u, err := url.Parse(dsn)
+	// Mask the credentials by hand rather than through url.Parse: a password holding an unescaped
+	// '@' or '/' makes the parser read part of the password as the host, which both under-masks the
+	// password and rewrites the address in the message.
+	masked := pgxUrlUserInfoRegexp.ReplaceAllString(dsn, `$1$2:***@`)
+	masked = maskSensitiveQueryParams(masked)
+
+	// Url escapes '*' to '%2A'
+	return strings.ReplaceAll(masked, "%2A%2A%2A", "***")
+}
+
+// maskSensitiveQueryParams masks the values of the sensitive parameters in the query string and
+// leaves everything else alone. It works on the raw string because a DSN whose credentials do not
+// parse cannot be handed to url.Parse either.
+func maskSensitiveQueryParams(dsn string) string {
+	parts := strings.SplitN(dsn, "?", 2)
+	if len(parts) != 2 {
+		return dsn
+	}
+	values, err := url.ParseQuery(parts[1])
 	if err != nil {
 		return dsn
 	}
-
-	// Mask Username and Password
-	if u.User != nil {
-		if _, hasPassword := u.User.Password(); hasPassword {
-			u.User = url.UserPassword(u.User.Username(), "***")
-		}
-	}
-
-	// Mask Query params
-	query := u.Query()
+	changed := false
 	for key := range SENSITIVE_PROPERTIES {
-		if _, ok := query[key]; ok {
-			query.Set(key, "***")
+		if _, ok := values[key]; ok {
+			values.Set(key, "***")
+			changed = true
 		}
 	}
-	u.RawQuery = query.Encode()
-
-	// Url escapes '*' to '%2A'
-	return strings.ReplaceAll(u.String(), "%2A%2A%2A", "***")
+	if !changed {
+		return dsn
+	}
+	return parts[0] + "?" + values.Encode()
 }
 
 var mysqlDsnRegexp = regexp.MustCompile(`^([^:@]+):(.*)@((?:tcp|udp|unix)?\()`)
 
 func maskSensitiveInfoFromMySQL(dsn string) string {
+	// The regexp above only recognises the forms that carry a network and an address, so mask from
+	// the same credential boundary the parser uses and keep the regexp as the fallback for DSNs the
+	// parser rejects. Without this, a DSN such as user:password@/mydb or user:password@tcp/mydb kept
+	// its password in clear text in the error messages that quote the DSN.
 	masked := mysqlDsnRegexp.ReplaceAllString(dsn, `$1:***@$3`)
-
-	parts := strings.SplitN(masked, "?", 2)
-	if len(parts) == 2 {
-		base := parts[0]
-		query := parts[1]
-		values, err := url.ParseQuery(query)
-		if err == nil {
-			changed := false
-			for key := range SENSITIVE_PROPERTIES {
-				if _, ok := values[key]; ok {
-					values.Set(key, "***")
-					changed = true
-				}
-			}
-			if changed {
-				masked = base + "?" + values.Encode()
-			}
-		}
+	if user, password, rest, ok := splitMySqlCredentials(dsn); ok && password != "" {
+		masked = user + ":***@" + rest
 	}
+
+	masked = maskSensitiveQueryParams(masked)
 
 	// Url excapes '*' to '%2A'
 	return strings.ReplaceAll(masked, "%2A%2A%2A", "***")
