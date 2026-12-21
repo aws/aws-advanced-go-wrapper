@@ -49,6 +49,7 @@ func (factory IamAuthPluginFactory) GetInstance(servicesContainer driver_infrast
 
 func (factory IamAuthPluginFactory) ClearCaches() {
 	TokenCache.Clear()
+	auth_helpers.ClearReusableAwsCredentialsProviders()
 }
 
 func NewIamAuthPluginFactory() driver_infrastructure.ConnectionPluginFactory {
@@ -131,12 +132,10 @@ func (iamAuthPlugin *IamAuthPlugin) connectInternal(
 		return nil, errors.New(error_util.GetMessage("IamAuthPlugin.unableToDetermineRegion", property_util.IAM_REGION.Name))
 	}
 
-	cacheKey := auth_helpers.GetCacheKey(
-		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.USER),
-		host,
-		port,
-		region,
-	)
+	signingCredentials, cacheKey, err := iamAuthPlugin.resolveSigningCredentials(hostInfo, props, host, port, region, false)
+	if err != nil {
+		return nil, err
+	}
 
 	token, cachedTokenFound := TokenCache.Get(cacheKey)
 	isCachedToken := cachedTokenFound && token != ""
@@ -144,7 +143,7 @@ func (iamAuthPlugin *IamAuthPlugin) connectInternal(
 		slog.Debug(error_util.GetMessage("IamAuthPlugin.useCachedToken"))
 		property_util.PASSWORD.Set(props, token)
 	} else {
-		err := iamAuthPlugin.fetchAndSetToken(hostInfo, host, port, region, cacheKey, props)
+		err := iamAuthPlugin.fetchAndSetToken(host, port, region, cacheKey, props, signingCredentials)
 		if err != nil {
 			return nil, err
 		}
@@ -162,7 +161,11 @@ func (iamAuthPlugin *IamAuthPlugin) connectInternal(
 
 	// Login unsuccessful with cached token
 	// Try to generate a new token and connect again
-	err = iamAuthPlugin.fetchAndSetToken(hostInfo, host, port, region, cacheKey, props)
+	retryCredentials, retryCacheKey, err := iamAuthPlugin.resolveSigningCredentials(hostInfo, props, host, port, region, true)
+	if err != nil {
+		return nil, err
+	}
+	err = iamAuthPlugin.fetchAndSetToken(host, port, region, retryCacheKey, props, retryCredentials)
 	if err != nil {
 		return nil, err
 	}
@@ -170,26 +173,47 @@ func (iamAuthPlugin *IamAuthPlugin) connectInternal(
 	return connectFunc(props)
 }
 
-func (iamAuthPlugin *IamAuthPlugin) fetchAndSetToken(
+// resolveSigningCredentials resolves the credentials this connection signs with and returns them
+// with the cache key their tokens belong under. The credentials are resolved before the key is built
+// and then reused for signing, so a token is never cached under a key naming credentials other than
+// the ones that generated it.
+func (iamAuthPlugin *IamAuthPlugin) resolveSigningCredentials(
 	hostInfo *host_info_util.HostInfo,
+	props *utils.RWMap[string, string],
+	host string,
+	port int,
+	region region_util.Region,
+	refresh bool) (auth_helpers.SigningCredentials, string, error) {
+	signingCredentials, err := auth_helpers.GetSigningCredentials(*hostInfo, props.GetAllEntries(), refresh)
+	if err != nil {
+		slog.Error(error_util.GetMessage("IamAuthPlugin.errorGettingAwsCredentialsProvider", err))
+		return signingCredentials, "", err
+	}
+	cacheKey := auth_helpers.GetIdentityCacheKey(
+		[]string{signingCredentials.Identity},
+		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.USER),
+		host,
+		port,
+		region,
+	)
+	return signingCredentials, cacheKey, nil
+}
+
+func (iamAuthPlugin *IamAuthPlugin) fetchAndSetToken(
 	host string,
 	port int,
 	region region_util.Region,
 	cacheKey string,
-	props *utils.RWMap[string, string]) error {
+	props *utils.RWMap[string, string],
+	signingCredentials auth_helpers.SigningCredentials) error {
 	tokenExpirationSec := property_util.GetExpirationValue(props, property_util.IAM_EXPIRATION_SEC)
-	awsCredentialsProvider, err := auth_helpers.GetAwsCredentialsProvider(*hostInfo, props.GetAllEntries())
-	if err != nil {
-		slog.Error(error_util.GetMessage("IamAuthPlugin.errorGettingAwsCredentialsProvider", err))
-		return err
-	}
 	iamAuthPlugin.fetchTokenCounter.Inc(iamAuthPlugin.servicesContainer.GetPluginService().GetTelemetryContext())
 	token, err := iamAuthPlugin.iamTokenUtility.GenerateAuthenticationToken(
 		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.USER),
 		host,
 		port,
 		region,
-		awsCredentialsProvider,
+		signingCredentials.Provider,
 		iamAuthPlugin.servicesContainer.GetPluginService())
 	if err != nil || token == "" {
 		slog.Debug(error_util.GetMessage("IamAuthPlugin.errorGeneratingNewToken", err))

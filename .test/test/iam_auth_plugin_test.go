@@ -42,6 +42,7 @@ import (
 
 func beforeIamAuthPluginTests(t *testing.T, props *utils.RWMap[string, string]) (driver_infrastructure.ServicesContainer, auth_helpers.IamTokenUtility) {
 	awssql.ClearCaches()
+	UseTestAwsCredentials(t)
 
 	ctrl := gomock.NewController(t)
 	mockPluginService := mock_driver_infrastructure.NewMockPluginService(ctrl)
@@ -186,7 +187,8 @@ func TestIamAuthPluginConnectUsesCachedToken(t *testing.T) {
 
 	cacheExpirationDuration := time.Duration(180) * time.Second
 	cachedToken := "someCachedToken"
-	cacheKey := auth_helpers.GetCacheKey(
+	cacheKey := auth_helpers.GetIdentityCacheKey(
+		[]string{auth_helpers.GetCredentialsIdentity(TestAwsCredentials)},
 		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.USER),
 		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.IAM_HOST),
 		property_util.GetVerifiedWrapperPropertyValue[int](props, property_util.IAM_DEFAULT_PORT),
@@ -224,7 +226,8 @@ func TestIamAuthPluginConnectCacheExpiredToken(t *testing.T) {
 
 	expiredCacheExpirationDuration := -(time.Duration(180) * time.Second)
 	cachedToken := "someCachedToken"
-	cacheKey := auth_helpers.GetCacheKey(
+	cacheKey := auth_helpers.GetIdentityCacheKey(
+		[]string{auth_helpers.GetCredentialsIdentity(TestAwsCredentials)},
 		property_util.GetVerifiedWrapperPropertyValue[string](resultProps, property_util.USER),
 		property_util.GetVerifiedWrapperPropertyValue[string](resultProps, property_util.IAM_HOST),
 		property_util.GetVerifiedWrapperPropertyValue[int](resultProps, property_util.IAM_DEFAULT_PORT),
@@ -277,7 +280,8 @@ func TestIamAuthPluginConnectTtlExpiredCachedToken(t *testing.T) {
 
 	expiredCacheExpirationDuration := time.Duration(180) * time.Second
 	cachedToken := "someCachedToken"
-	cacheKey := auth_helpers.GetCacheKey(
+	cacheKey := auth_helpers.GetIdentityCacheKey(
+		[]string{auth_helpers.GetCredentialsIdentity(TestAwsCredentials)},
 		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.USER),
 		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.IAM_HOST),
 		property_util.GetVerifiedWrapperPropertyValue[int](props, property_util.IAM_DEFAULT_PORT),
