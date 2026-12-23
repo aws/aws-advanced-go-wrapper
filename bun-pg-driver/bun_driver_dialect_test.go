@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/driver_infrastructure"
+	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/property_util"
 	"github.com/stretchr/testify/assert"
 	"github.com/uptrace/bun/driver/pgdriver"
 )
@@ -96,8 +97,40 @@ func TestRowParser(t *testing.T) {
 func TestPropertyResolver(t *testing.T) {
 	pr := BunPgDriverDialect{}.GetPropertyResolver()
 
-	assert.Equal(t, "", pr.GetPropertyName(driver_infrastructure.ConnectTimeout))
-	assert.Equal(t, "", pr.GetPropertyName(driver_infrastructure.SocketTimeout))
-	assert.Equal(t, "5", pr.FormatValue(driver_infrastructure.ConnectTimeout, 5))
+	assert.Equal(t, "connect_timeout", pr.GetPropertyName(driver_infrastructure.ConnectTimeout))
+	assert.Equal(t, "read_timeout", pr.GetPropertyName(driver_infrastructure.SocketTimeout))
+	assert.Equal(t, "5ms", pr.FormatValue(driver_infrastructure.ConnectTimeout, 5))
 	assert.Empty(t, pr.CreateProps())
+
+	assert.Equal(t,
+		map[string]string{"connect_timeout": "30000ms", "read_timeout": "500ms"},
+		pr.CreateProps(
+			driver_infrastructure.WithProperty(driver_infrastructure.ConnectTimeout, 30000),
+			driver_infrastructure.WithProperty(driver_infrastructure.SocketTimeout, 500)))
+}
+
+// TestPropertyResolverValuesReachPgdriver walks the whole chain the monitoring
+// connection takes, since each link can drop a timeout silently: a key the
+// resolver leaves unnamed, a property PrepareDsn filters out of the DSN, and a
+// value pgdriver reads in the wrong unit. pgdriver takes a bare integer as
+// seconds, so a sub-second value would truncate to zero, and zero disables the
+// timeout rather than leaving the default in place.
+func TestPropertyResolverValuesReachPgdriver(t *testing.T) {
+	dialect := NewBunPgDriverDialect()
+
+	props := map[string]string{
+		property_util.USER.Name:     "user",
+		property_util.HOST.Name:     "host",
+		property_util.PORT.Name:     "5432",
+		property_util.DATABASE.Name: "db",
+	}
+	for k, v := range dialect.GetPropertyResolver().CreateProps(
+		driver_infrastructure.WithProperty(driver_infrastructure.ConnectTimeout, 30000),
+		driver_infrastructure.WithProperty(driver_infrastructure.SocketTimeout, 500)) {
+		props[k] = v
+	}
+
+	config := pgdriver.NewConnector(pgdriver.WithDSN(dialect.PrepareDsn(props, nil))).Config()
+	assert.Equal(t, 30*time.Second, config.DialTimeout)
+	assert.Equal(t, 500*time.Millisecond, config.ReadTimeout)
 }

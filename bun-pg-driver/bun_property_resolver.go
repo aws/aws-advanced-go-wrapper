@@ -24,20 +24,38 @@ import (
 
 var defaultPropertyResolver driver_infrastructure.DriverPropertyResolver = &bunPgPropertyResolver{}
 
-// bunPgPropertyResolver returns empty property names for all keys so the
-// wrapper skips DSN-based timeout injection. bun's pgdriver configures
-// timeouts via pgdriver.WithReadTimeout / pgdriver.WithWriteTimeout options
-// rather than DSN parameters.
+// bunPgPropertyResolver maps the wrapper's logical timeout keys onto the DSN
+// parameters pgdriver reads while parsing a connection string. PrepareDsn is
+// the only place this driver configures the underlying connection, so a key
+// left unmapped here is a timeout the wrapper can never apply.
 type bunPgPropertyResolver struct{}
 
-func (p *bunPgPropertyResolver) GetPropertyName(_ driver_infrastructure.DriverPropertyKey) string {
-	return ""
+func (p *bunPgPropertyResolver) GetPropertyName(key driver_infrastructure.DriverPropertyKey) string {
+	switch key {
+	case driver_infrastructure.ConnectTimeout:
+		return "connect_timeout"
+	case driver_infrastructure.SocketTimeout:
+		// Bounds the socket read, which lets the caller skip a per-query deadline.
+		return "read_timeout"
+	default:
+		return ""
+	}
 }
 
+// FormatValue renders a millisecond value with its unit. A bare integer is read
+// as a number of seconds, so a sub-second value would truncate to zero, and
+// zero disables the timeout outright rather than leaving it at the default.
 func (p *bunPgPropertyResolver) FormatValue(_ driver_infrastructure.DriverPropertyKey, valueMs int) string {
-	return strconv.Itoa(valueMs)
+	return strconv.Itoa(valueMs) + "ms"
 }
 
-func (p *bunPgPropertyResolver) CreateProps(_ ...driver_infrastructure.DriverPropertyOption) map[string]string {
-	return make(map[string]string)
+func (p *bunPgPropertyResolver) CreateProps(opts ...driver_infrastructure.DriverPropertyOption) map[string]string {
+	props := make(map[string]string)
+	for _, opt := range opts {
+		name := p.GetPropertyName(opt.Key)
+		if name != "" {
+			props[name] = p.FormatValue(opt.Key, opt.Value)
+		}
+	}
+	return props
 }

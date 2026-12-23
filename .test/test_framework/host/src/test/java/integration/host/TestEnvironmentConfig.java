@@ -1254,7 +1254,7 @@ public class TestEnvironmentConfig implements AutoCloseable {
   public void runTests() throws IOException, InterruptedException {
     final ContainerHelper containerHelper = new ContainerHelper();
     boolean isPerformanceTest = info.getRequest().getFeatures().contains(TestEnvironmentFeatures.PERFORMANCE);
-    containerHelper.runTest(this.testContainer, isPerformanceTest);
+    containerHelper.runTest(this.testContainer, isPerformanceTest, info.getRequest().getDatabaseEngine());
   }
 
   public void debugTests() throws IOException, InterruptedException {
