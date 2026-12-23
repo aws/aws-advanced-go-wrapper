@@ -73,7 +73,7 @@ func GetSigningCredentials(hostInfo host_info_util.HostInfo, props map[string]st
 	}
 	resolved, err := provider.Retrieve(context.TODO())
 	if err != nil {
-		return SigningCredentials{Provider: provider, Identity: NoCredentialsIdentity}, nil
+		return SigningCredentials{}, err
 	}
 	return SigningCredentials{
 		Provider: credentials.StaticCredentialsProvider{Value: resolved},

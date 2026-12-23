@@ -30,11 +30,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 )
 
-// NoCredentialsIdentity stands in for the identity of a connection whose credentials do not resolve.
-// Nothing tells two such connections apart, and what they produce is signed with nobody's
-// credentials, so one shared cache entry is correct for all of them.
-const NoCredentialsIdentity = "none"
-
 // Cache keys are only compared within the process, so this key does not have to be stable across
 // runs. A random key means a cache key that reaches a log cannot be reversed, nor confirmed against
 // a guess, as a plain unsalted hash could be.
