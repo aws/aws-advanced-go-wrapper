@@ -161,6 +161,7 @@ func (iamAuthPlugin *IamAuthPlugin) connectInternal(
 
 	// Login unsuccessful with cached token
 	// Try to generate a new token and connect again
+	TokenCache.Remove(cacheKey)
 	retryCredentials, retryCacheKey, err := iamAuthPlugin.resolveSigningCredentials(hostInfo, props, host, port, region, true)
 	if err != nil {
 		return nil, err

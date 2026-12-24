@@ -19,6 +19,7 @@ package test
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
 	"testing"
 	"time"
 
@@ -303,6 +304,45 @@ func TestIamAuthPluginConnectTtlExpiredCachedToken(t *testing.T) {
 	assert.Equal(t, "someIamHost", mockIamTokenUtility.(*MockIamTokenUtility).CapturedHost)
 	assert.Equal(t, 9999, mockIamTokenUtility.(*MockIamTokenUtility).CapturedPort)
 	assert.Equal(t, region_util.US_EAST_1, mockIamTokenUtility.(*MockIamTokenUtility).CapturedRegion)
+}
+
+// A cached token the database rejected is dropped before the retry, so a connect whose retry cannot
+// mint a replacement leaves nothing behind for the next connect to present again.
+func TestIamAuthPluginConnectLoginErrorDropsRejectedCachedToken(t *testing.T) {
+	hostInfo, err := host_info_util.NewHostInfoBuilder().SetHost("database-test-name.cluster-XYZ.us-east-2.rds.amazonaws.com").SetPort(1234).Build()
+	assert.Nil(t, err)
+	mockLoginError := &mysql.MySQLError{SQLState: [5]byte(([]byte(mysql_driver.SqlStateAccessError))[:5])}
+	mockConnFunc := func(_ *utils.RWMap[string, string]) (driver.Conn, error) {
+		return nil, mockLoginError
+	}
+
+	props := MakeMapFromKeysAndVals(
+		property_util.USER.Name, "someUser",
+		property_util.DRIVER_PROTOCOL.Name, "mysql",
+		property_util.IAM_HOST.Name, "someIamHost",
+		property_util.IAM_REGION.Name, string(region_util.US_EAST_1),
+		property_util.IAM_DEFAULT_PORT.Name, "9999",
+	)
+
+	mockPluginService, mockIamTokenUtility := beforeIamAuthPluginTests(t, props)
+	mockIamTokenUtility.(*MockIamTokenUtility).GenerateTokenError = errors.New("token generation failed")
+
+	cacheKey := auth_helpers.GetIdentityCacheKey(
+		[]string{auth_helpers.GetCredentialsIdentity(TestAwsCredentials)},
+		"someUser",
+		"someIamHost",
+		9999,
+		region_util.US_EAST_1,
+	)
+	iam.TokenCache.Put(cacheKey, "someCachedToken", time.Duration(180)*time.Second)
+
+	iamAuthPlugin, _ := iam.NewIamAuthPlugin(mockPluginService, mockIamTokenUtility, props)
+
+	_, err = iamAuthPlugin.Connect(hostInfo, props, false, mockConnFunc)
+
+	assert.Error(t, err)
+	_, found := iam.TokenCache.Get(cacheKey)
+	assert.False(t, found)
 }
 
 func TestIamAuthPluginConnectLoginError(t *testing.T) {
