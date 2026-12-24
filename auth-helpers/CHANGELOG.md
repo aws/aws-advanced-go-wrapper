@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/#semantic-versioning-200).
 
+## [Unreleased]
+### :magic_wand: Added
+* `GetIdentityCacheKey`, `GetCredentialsIdentity` and `HashCacheKeySecret`, which build an authentication token cache key scoped to the identity that signs the token.
+* `GetSigningCredentials`, which resolves a connection's credentials with their identity, reusing the credentials provider across connections, and `ClearReusableAwsCredentialsProviders`, which drops the reused providers.
+
+### :crab: Changed
+* Deprecate `GetCacheKey`: a token cached under its key can be served to a connection that signs with different credentials.
+
 ## [1.1.6] - 2026-12-15
 ### :crab: Changed
 * Update dependency `github.com/aws/aws-advanced-go-wrapper/awssql` to v2.2.0

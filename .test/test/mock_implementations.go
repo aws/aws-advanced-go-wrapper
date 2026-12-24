@@ -772,12 +772,14 @@ func (m *MockAwsSecretsManagerClient) SetSecretString(secretString string) {
 func NewMockAwsSecretsManagerClient(_ *host_info_util.HostInfo,
 	_ *utils.RWMap[string, string],
 	_ string,
-	_ string) (aws_secrets_manager.AwsSecretsManagerClient, error) {
+	_ string,
+	_ auth_helpers.SigningCredentials) (aws_secrets_manager.AwsSecretsManagerClient, error) {
 	return &MockAwsSecretsManagerClient{SecretString: "{\"username\":\"testuser\",\"password\":\"testpassword\"}"}, nil
 }
 
 func NewMockAwsSecretsManagerClientWithCustomSecret(secretString string) aws_secrets_manager.NewAwsSecretsManagerClientProvider {
-	return func(_ *host_info_util.HostInfo, _ *utils.RWMap[string, string], _ string, _ string) (aws_secrets_manager.AwsSecretsManagerClient, error) {
+	return func(_ *host_info_util.HostInfo, _ *utils.RWMap[string, string], _ string, _ string,
+		_ auth_helpers.SigningCredentials) (aws_secrets_manager.AwsSecretsManagerClient, error) {
 		return &MockAwsSecretsManagerClient{SecretString: secretString}, nil
 	}
 }
@@ -823,7 +825,8 @@ func (m *MockRotatingSecretsManagerClient) GetSecretValue(_ context.Context,
 // fetch count does not depend on how often the provider is invoked.
 func NewMockRotatingAwsSecretsManagerClient(
 	client *MockRotatingSecretsManagerClient) aws_secrets_manager.NewAwsSecretsManagerClientProvider {
-	return func(_ *host_info_util.HostInfo, _ *utils.RWMap[string, string], _ string, _ string) (aws_secrets_manager.AwsSecretsManagerClient, error) {
+	return func(_ *host_info_util.HostInfo, _ *utils.RWMap[string, string], _ string, _ string,
+		_ auth_helpers.SigningCredentials) (aws_secrets_manager.AwsSecretsManagerClient, error) {
 		return client, nil
 	}
 }
