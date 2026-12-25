@@ -113,15 +113,157 @@ func TestBlueGreenStatusProviderUpdatePhaseRollback(t *testing.T) {
 	provider.ClearMonitors()
 	interimStatus1 := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.PREPARATION,
 		nil, nil, false, false, false)
-	provider.GetInterimStatuses()[driver_infrastructure.SOURCE.GetValue()] = interimStatus1
-	provider.UpdatePhase(driver_infrastructure.SOURCE, interimStatus1)
+	provider.GetInterimStatuses()[driver_infrastructure.TARGET.GetValue()] = interimStatus1
+	provider.UpdatePhase(driver_infrastructure.TARGET, interimStatus1)
 	assert.Equal(t, driver_infrastructure.PREPARATION, provider.GetLatestStatusPhase())
 
 	interimStatus2 := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.CREATED,
 		nil, nil, false, false, false)
-	provider.UpdatePhase(driver_infrastructure.SOURCE, interimStatus2)
+	provider.UpdatePhase(driver_infrastructure.TARGET, interimStatus2)
 	assert.True(t, provider.GetRollback())
 	assert.Equal(t, driver_infrastructure.CREATED, provider.GetLatestStatusPhase())
+}
+
+func TestBlueGreenStatusProviderUpdatePhaseNotCreatedDoesNotTriggerRollback(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockPluginService := mock_driver_infrastructure.NewMockPluginService(ctrl)
+	mockDialect := mock_driver_infrastructure.NewMockBlueGreenDialect(ctrl)
+
+	mockPluginService.EXPECT().GetDialect().Return(mockDialect).AnyTimes()
+	mockPluginService.EXPECT().GetCurrentHostInfo().Return(&host_info_util.HostInfo{Host: "test-host"}, nil).AnyTimes()
+
+	t.Run("TargetUnreadableAfterCreatedRecovers", func(t *testing.T) {
+		provider := bg.NewTestBlueGreenStatusProvider(mockPluginService, nil, "test-bg-id")
+		provider.ClearMonitors()
+
+		created := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.CREATED, nil, nil, false, false, false)
+		notCreated := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.NOT_CREATED, nil, nil, false, false, false)
+		preparation := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.PREPARATION, nil, nil, false, false, false)
+
+		provider.UpdatePhase(driver_infrastructure.TARGET, created)
+		provider.GetInterimStatuses()[driver_infrastructure.TARGET.GetValue()] = created
+		assert.False(t, provider.GetRollback())
+		assert.Equal(t, driver_infrastructure.CREATED, provider.GetLatestStatusPhase())
+
+		// Unreadable TARGET status reports NOT_CREATED; must not enter rollback or move backward.
+		provider.UpdatePhase(driver_infrastructure.TARGET, notCreated)
+		provider.GetInterimStatuses()[driver_infrastructure.TARGET.GetValue()] = notCreated
+		assert.False(t, provider.GetRollback())
+		assert.Equal(t, driver_infrastructure.CREATED, provider.GetLatestStatusPhase())
+
+		// Once TARGET status is readable again, normal progression continues.
+		provider.UpdatePhase(driver_infrastructure.TARGET, created)
+		provider.GetInterimStatuses()[driver_infrastructure.TARGET.GetValue()] = created
+		assert.False(t, provider.GetRollback())
+		assert.Equal(t, driver_infrastructure.CREATED, provider.GetLatestStatusPhase())
+
+		provider.UpdatePhase(driver_infrastructure.TARGET, preparation)
+		assert.False(t, provider.GetRollback())
+		assert.Equal(t, driver_infrastructure.PREPARATION, provider.GetLatestStatusPhase())
+	})
+
+	t.Run("TargetNotCreatedDuringSwitchoverIsNotRollback", func(t *testing.T) {
+		provider := bg.NewTestBlueGreenStatusProvider(mockPluginService, nil, "test-bg-id")
+		provider.ClearMonitors()
+
+		inProgress := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.IN_PROGRESS, nil, nil, false, false, false)
+		provider.UpdatePhase(driver_infrastructure.TARGET, inProgress)
+		provider.GetInterimStatuses()[driver_infrastructure.TARGET.GetValue()] = inProgress
+
+		notCreated := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.NOT_CREATED, nil, nil, false, false, false)
+		provider.UpdatePhase(driver_infrastructure.TARGET, notCreated)
+
+		assert.False(t, provider.GetRollback())
+		assert.Equal(t, driver_infrastructure.IN_PROGRESS, provider.GetLatestStatusPhase())
+	})
+
+	t.Run("SourceRegressionDoesNotTriggerRollback", func(t *testing.T) {
+		provider := bg.NewTestBlueGreenStatusProvider(mockPluginService, nil, "test-bg-id")
+		provider.ClearMonitors()
+
+		inProgress := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.IN_PROGRESS, nil, nil, false, false, false)
+		provider.UpdatePhase(driver_infrastructure.SOURCE, inProgress)
+		provider.GetInterimStatuses()[driver_infrastructure.SOURCE.GetValue()] = inProgress
+
+		created := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.CREATED, nil, nil, false, false, false)
+		provider.UpdatePhase(driver_infrastructure.SOURCE, created)
+
+		assert.False(t, provider.GetRollback())
+		assert.Equal(t, driver_infrastructure.IN_PROGRESS, provider.GetLatestStatusPhase())
+	})
+
+	t.Run("TargetRegressionAfterCompletedDoesNotTriggerRollback", func(t *testing.T) {
+		provider := bg.NewTestBlueGreenStatusProvider(mockPluginService, nil, "test-bg-id")
+		provider.ClearMonitors()
+
+		completed := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.COMPLETED, nil, nil, false, false, false)
+		provider.UpdatePhase(driver_infrastructure.TARGET, completed)
+		provider.GetInterimStatuses()[driver_infrastructure.TARGET.GetValue()] = completed
+
+		created := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.CREATED, nil, nil, false, false, false)
+		provider.UpdatePhase(driver_infrastructure.TARGET, created)
+
+		assert.False(t, provider.GetRollback())
+		assert.Equal(t, driver_infrastructure.COMPLETED, provider.GetLatestStatusPhase())
+	})
+
+	t.Run("ZeroPhaseLeavesPhaseAndRollbackUnchanged", func(t *testing.T) {
+		provider := bg.NewTestBlueGreenStatusProvider(mockPluginService, nil, "test-bg-id")
+		provider.ClearMonitors()
+
+		inProgress := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.IN_PROGRESS, nil, nil, false, false, false)
+		provider.UpdatePhase(driver_infrastructure.TARGET, inProgress)
+		provider.GetInterimStatuses()[driver_infrastructure.TARGET.GetValue()] = inProgress
+
+		zeroPhase := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.BlueGreenPhase{}, nil, nil, false, false, false)
+		provider.UpdatePhase(driver_infrastructure.TARGET, zeroPhase)
+
+		assert.False(t, provider.GetRollback())
+		assert.Equal(t, driver_infrastructure.IN_PROGRESS, provider.GetLatestStatusPhase())
+	})
+}
+
+func TestBlueGreenStatusProviderPrepareStatusRecoversFromTargetNotCreated(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockPluginService := mock_driver_infrastructure.NewMockPluginService(ctrl)
+	mockDialect := &driver_infrastructure.MySQLDatabaseDialect{}
+	mockPluginService.EXPECT().GetDialect().Return(mockDialect).AnyTimes()
+	mockPluginService.EXPECT().GetCurrentHostInfo().Return(&host_info_util.HostInfo{Host: "test-host"}, nil).AnyTimes()
+
+	storage := newTestStorageService()
+	defer storage.Stop()
+	provider := bg.NewBlueGreenStatusProvider(mockPluginService, storage, emptyProps, "test-bg-id")
+	provider.ClearMonitors()
+
+	created := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.CREATED, nil, nil, false, false, false)
+	notCreated := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.NOT_CREATED, nil, nil, false, false, false)
+	preparation := bg.NewTestBlueGreenInterimStatus(driver_infrastructure.PREPARATION, nil, nil, false, false, false)
+
+	provider.PrepareStatus(driver_infrastructure.TARGET, created)
+	cachedStatus, ok := driver_infrastructure.BlueGreenStatusStorageType.Get(storage, "test-bg-id::BlueGreenStatus")
+	assert.True(t, ok)
+	assert.Equal(t, driver_infrastructure.CREATED, cachedStatus.GetCurrentPhase())
+
+	// Temporary unreadable TARGET status (NOT_CREATED) must not drop the cached phase back to NOT_CREATED.
+	provider.PrepareStatus(driver_infrastructure.TARGET, notCreated)
+	cachedStatus, ok = driver_infrastructure.BlueGreenStatusStorageType.Get(storage, "test-bg-id::BlueGreenStatus")
+	assert.True(t, ok)
+	assert.Equal(t, driver_infrastructure.CREATED, cachedStatus.GetCurrentPhase())
+
+	// Status becomes readable again and later transitions to PREPARATION.
+	provider.PrepareStatus(driver_infrastructure.TARGET, created)
+	cachedStatus, ok = driver_infrastructure.BlueGreenStatusStorageType.Get(storage, "test-bg-id::BlueGreenStatus")
+	assert.True(t, ok)
+	assert.Equal(t, driver_infrastructure.CREATED, cachedStatus.GetCurrentPhase())
+
+	provider.PrepareStatus(driver_infrastructure.TARGET, preparation)
+	cachedStatus, ok = driver_infrastructure.BlueGreenStatusStorageType.Get(storage, "test-bg-id::BlueGreenStatus")
+	assert.True(t, ok)
+	assert.Equal(t, driver_infrastructure.PREPARATION, cachedStatus.GetCurrentPhase())
 }
 
 func TestBlueGreenStatusProviderGetStatusOfCreated(t *testing.T) {
