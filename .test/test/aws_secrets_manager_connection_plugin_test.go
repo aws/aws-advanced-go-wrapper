@@ -26,6 +26,7 @@ import (
 
 	mock_driver_infrastructure "github.com/aws/aws-advanced-go-wrapper/.test/test/mocks/awssql/driver_infrastructure"
 	mock_telemetry "github.com/aws/aws-advanced-go-wrapper/.test/test/mocks/awssql/util/telemetry"
+	auth_helpers "github.com/aws/aws-advanced-go-wrapper/auth-helpers"
 	aws_secrets_manager "github.com/aws/aws-advanced-go-wrapper/aws-secrets-manager"
 	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/driver_infrastructure"
 	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/error_util"
@@ -42,6 +43,7 @@ import (
 
 func beforeAwsSecretsManagerConnectionPluginTests(t *testing.T) driver_infrastructure.ServicesContainer {
 	aws_secrets_manager.SecretsCache.Clear()
+	UseTestAwsCredentials(t)
 
 	ctrl := gomock.NewController(t)
 	mockPluginService := mock_driver_infrastructure.NewMockPluginService(ctrl)
@@ -297,7 +299,7 @@ func TestAwsSecretsManagerConnectionPluginUsingExpiredSecret(t *testing.T) {
 	)
 	mockPluginService := beforeAwsSecretsManagerConnectionPluginTests(t)
 
-	cacheKey := fmt.Sprintf("%s:%s", secretId, region)
+	cacheKey := fmt.Sprintf("%s:%s:%s", secretId, region, auth_helpers.GetCredentialsIdentity(TestAwsCredentials))
 	awsRdsSecrets := aws_secrets_manager.AwsRdsSecrets{
 		Username: cachedUsername,
 		Password: cachedPassword,
@@ -335,7 +337,7 @@ func TestAwsSecretsManagerConnectionPluginConnectingUsingCache(t *testing.T) {
 	)
 	mockPluginService := beforeAwsSecretsManagerConnectionPluginTests(t)
 
-	cacheKey := fmt.Sprintf("%s:%s", secretId, region)
+	cacheKey := fmt.Sprintf("%s:%s:%s", secretId, region, auth_helpers.GetCredentialsIdentity(TestAwsCredentials))
 	awsRdsSecrets := aws_secrets_manager.AwsRdsSecrets{
 		Username: cachedUsername,
 		Password: cachedPassword,
@@ -557,7 +559,8 @@ func rotationTestProps(connectRetryTimeoutMs string, connectRetryIntervalMs stri
 func primeStaleSecretsCache(t *testing.T) {
 	t.Helper()
 	aws_secrets_manager.SecretsCache.Put(
-		fmt.Sprintf("%s:%s", rotationTestSecretId, rotationTestRegion),
+		fmt.Sprintf("%s:%s:%s", rotationTestSecretId, rotationTestRegion,
+			auth_helpers.GetCredentialsIdentity(TestAwsCredentials)),
 		aws_secrets_manager.AwsRdsSecrets{Username: "testuser", Password: "oldpassword"},
 		time.Minute)
 }

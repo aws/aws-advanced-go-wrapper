@@ -33,25 +33,23 @@ type AwsSecretsManagerClient interface {
 	GetSecretValue(ctx context.Context, params *secretsmanager.GetSecretValueInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.GetSecretValueOutput, error)
 }
 
+// NewAwsSecretsManagerClientProvider builds a client that reads the secret with the given
+// credentials. The credentials are passed in rather than resolved here, so that the secret is cached
+// under a key naming the credentials that actually read it.
 type NewAwsSecretsManagerClientProvider func(hostInfo *host_info_util.HostInfo,
 	props *utils.RWMap[string, string],
 	endpoint string,
-	region string) (AwsSecretsManagerClient, error)
+	region string,
+	signingCredentials auth_helpers.SigningCredentials) (AwsSecretsManagerClient, error)
 
-func NewAwsSecretsManagerClient(hostInfo *host_info_util.HostInfo,
-	props *utils.RWMap[string, string],
+func NewAwsSecretsManagerClient(_ *host_info_util.HostInfo,
+	_ *utils.RWMap[string, string],
 	endpoint string,
-	region string) (AwsSecretsManagerClient, error) {
-	awsCredentialsProvider, err := auth_helpers.GetAwsCredentialsProvider(*hostInfo, props.GetAllEntries())
-
-	if err != nil {
-		slog.Error(error_util.GetMessage("AwsClientHelper.errorGettingAwsCredentialsProvider"))
-		return nil, err
-	}
-
+	region string,
+	signingCredentials auth_helpers.SigningCredentials) (AwsSecretsManagerClient, error) {
 	cfg, err := config.LoadDefaultConfig(
 		context.TODO(),
-		config.WithCredentialsProvider(awsCredentialsProvider))
+		config.WithCredentialsProvider(signingCredentials.Provider))
 
 	if err != nil {
 		slog.Error(error_util.GetMessage("AwsClientHelper.errorGettingClientConfig"))

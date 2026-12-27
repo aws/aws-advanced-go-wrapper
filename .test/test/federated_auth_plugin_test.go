@@ -81,7 +81,7 @@ func TestFederatedAuthCachedToken(t *testing.T) {
 	}
 
 	plugin := setup(props)
-	key := "us-east-2:pg.testdb.us-east-2.rds.amazonaws.com:1234:iamUser"
+	key := adfsCacheKey(props, federatedAuthHost, 1234, "us-east-2")
 	federated_auth.TokenCache.Put(key, federatedAuthTestToken, time.Millisecond*300000)
 	_, _ = plugin.Connect(federatedAuthHostInfo1, props, true, connectFunc)
 
@@ -100,7 +100,7 @@ func TestFederatedAuthConnectWithRetry(t *testing.T) {
 		property_util.IAM_IDP_ARN.Name, "iamIdpArn",
 	)
 
-	key := "us-east-2:pg.testdb.us-east-2.rds.amazonaws.com:1234:iamUser"
+	key := adfsCacheKey(props, federatedAuthHost, 1234, "us-east-2")
 	plugin := setup(props)
 	federated_auth.TokenCache.Put(key, "cachedToken", time.Minute)
 	connAttempts := 0
@@ -137,7 +137,7 @@ func TestFederatedAuthDoesNotRetryConnect(t *testing.T) {
 		property_util.IAM_IDP_ARN.Name, "iamIdpArn",
 	)
 
-	key := "us-east-2:pg.testdb.us-east-2.rds.amazonaws.com:1234:iamUser"
+	key := adfsCacheKey(props, federatedAuthHost, 1234, "us-east-2")
 	plugin := setup(props)
 	testErr := errors.New("test")
 	connAttempts := 0
@@ -193,7 +193,7 @@ func TestFederatedAuthExpiredCachedToken(t *testing.T) {
 	}
 
 	plugin := setup(props)
-	key := "us-east-2:pg.testdb.us-east-2.rds.amazonaws.com:1234:iamUser"
+	key := adfsCacheKey(props, federatedAuthHost, 1234, "us-east-2")
 	federated_auth.TokenCache.Put(key, federatedAuthTestToken, time.Nanosecond)
 	_, _ = plugin.Connect(federatedAuthHostInfo1, props, true, connectFunc)
 
@@ -251,7 +251,7 @@ func TestFederatedAuthSpecifiedIamHostPortRegion(t *testing.T) {
 	}
 
 	plugin := setup(props)
-	key := "us-west-2:pg.testdb.us-west-2.rds.amazonaws.com:" + expectedPort + ":iamUser"
+	key := adfsCacheKey(props, expectedHost, 9876, "us-west-2")
 	federated_auth.TokenCache.Put(key, federatedAuthTestToken, time.Millisecond*300000)
 	_, _ = plugin.Connect(federatedAuthHostInfo1, props, true, connectFunc)
 
@@ -280,7 +280,8 @@ func TestFederatedAuthIdpCredentialsFallback(t *testing.T) {
 	}
 
 	plugin := setup(props)
-	key := "us-east-2:pg.testdb.us-east-2.rds.amazonaws.com:1234:iamUser"
+	property_util.CheckIdpCredentialsWithFallback(property_util.IDP_USERNAME, property_util.IDP_PASSWORD, props)
+	key := adfsCacheKey(props, federatedAuthHost, 1234, "us-east-2")
 	federated_auth.TokenCache.Put(key, federatedAuthTestToken, time.Millisecond*300000)
 	_, _ = plugin.Connect(federatedAuthHostInfo1, props, true, connectFunc)
 
@@ -417,7 +418,7 @@ func TestFederatedMissingParams(t *testing.T) {
 	}
 
 	plugin := setup(props)
-	key := "us-east-2:pg.testdb.us-east-2.rds.amazonaws.com:1234:iamUser"
+	key := adfsCacheKey(props, federatedAuthHost, 1234, "us-east-2")
 	federated_auth.TokenCache.Put(key, federatedAuthTestToken, time.Millisecond*300000)
 	_, err := plugin.Connect(federatedAuthHostInfo1, props, true, connectFunc)
 

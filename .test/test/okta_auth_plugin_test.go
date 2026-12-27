@@ -194,7 +194,8 @@ func TestOktaAuthPluginCachedToken(t *testing.T) {
 		property_util.APP_ID.Name, "appId",
 	)
 	_, _, oktaAuthConnectionPlugin, _ := newOktaAuthPluginTest(props)
-	cacheKey := auth_helpers.GetCacheKey(
+	cacheKey := auth_helpers.GetIdentityCacheKey(
+		oktaCredentialsIdentity(props),
 		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.DB_USER),
 		host,
 		port,
@@ -226,7 +227,8 @@ func TestOktaAuthPluginConnectWithRetry(t *testing.T) {
 	)
 	_, _, oktaAuthConnectionPlugin, _ := newOktaAuthPluginTest(props)
 
-	cacheKey := auth_helpers.GetCacheKey(
+	cacheKey := auth_helpers.GetIdentityCacheKey(
+		oktaCredentialsIdentity(props),
 		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.DB_USER),
 		host,
 		port,
@@ -272,7 +274,8 @@ func TestOktaAuthPluginDoesNotRetryConnect(t *testing.T) {
 	)
 	_, _, oktaAuthConnectionPlugin, _ := newOktaAuthPluginTest(props)
 
-	cacheKey := auth_helpers.GetCacheKey(
+	cacheKey := auth_helpers.GetIdentityCacheKey(
+		oktaCredentialsIdentity(props),
 		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.DB_USER),
 		host,
 		port,
@@ -341,7 +344,8 @@ func TestOktaAuthPluginCachedIamHostToken(t *testing.T) {
 		property_util.IAM_DEFAULT_PORT.Name, strconv.FormatInt(int64(iamPort), 10),
 	)
 	_, _, oktaAuthConnectionPlugin, _ := newOktaAuthPluginTest(props)
-	cacheKey := auth_helpers.GetCacheKey(
+	cacheKey := auth_helpers.GetIdentityCacheKey(
+		oktaCredentialsIdentity(props),
 		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.DB_USER),
 		iamHost,
 		iamPort,
@@ -385,7 +389,8 @@ func TestOktaAuthPluginExpiredTokenWithIamHost(t *testing.T) {
 		property_util.IAM_DEFAULT_PORT.Name, strconv.FormatInt(int64(iamPort), 10),
 	)
 	_, mockIamToken, oktaAuthConnectionPlugin, _ := newOktaAuthPluginTest(props)
-	cacheKey := auth_helpers.GetCacheKey(
+	cacheKey := auth_helpers.GetIdentityCacheKey(
+		oktaCredentialsIdentity(props),
 		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.DB_USER),
 		iamHost,
 		433,

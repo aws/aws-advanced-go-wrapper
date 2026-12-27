@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"time"
 
+	auth_helpers "github.com/aws/aws-advanced-go-wrapper/auth-helpers"
 	awssql "github.com/aws/aws-advanced-go-wrapper/awssql/v2/driver"
 	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/driver_infrastructure"
 	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/error_util"
@@ -54,6 +55,7 @@ func (factory AwsSecretsManagerPluginFactory) GetInstance(servicesContainer driv
 
 func (factory AwsSecretsManagerPluginFactory) ClearCaches() {
 	SecretsCache.Clear()
+	auth_helpers.ClearReusableAwsCredentialsProviders()
 }
 
 func NewAwsSecretsManagerPluginFactory() driver_infrastructure.ConnectionPluginFactory {
@@ -64,8 +66,10 @@ var SecretsCache = utils.NewCache[AwsRdsSecrets]()
 
 type AwsSecretsManagerPlugin struct {
 	plugins.BaseConnectionPlugin
-	servicesContainer               driver_infrastructure.ServicesContainer
-	props                           *utils.RWMap[string, string]
+	servicesContainer driver_infrastructure.ServicesContainer
+	props             *utils.RWMap[string, string]
+	// SecretsCacheKey is the part of the cache key that the connection properties fix. The identity of
+	// the credentials that read the secret is appended when the cache is read or written.
 	SecretsCacheKey                 string
 	region                          region_util.Region
 	endpoint                        string
@@ -309,16 +313,24 @@ func (awsSecretsManagerPlugin *AwsSecretsManagerPlugin) updateSecrets(
 	awsSecretsManagerPlugin.fetchCredentialsCounter.Inc(awsSecretsManagerPlugin.servicesContainer.GetPluginService().GetTelemetryContext())
 
 	fetched := false
-	var err error
 
-	secret, loaded := SecretsCache.Get(awsSecretsManagerPlugin.SecretsCacheKey)
+	signingCredentials, err := auth_helpers.GetSigningCredentials(*hostInfo, props.GetAllEntries(), false)
+	if err != nil {
+		slog.Error(error_util.GetMessage("AwsClientHelper.errorGettingAwsCredentialsProvider", err))
+		telemetryCtx.SetSuccess(false)
+		telemetryCtx.SetError(err)
+		return AwsRdsSecrets{}, fetched, err
+	}
+	cacheKey := awsSecretsManagerPlugin.SecretsCacheKey + ":" + signingCredentials.Identity
+
+	secret, loaded := SecretsCache.Get(cacheKey)
 
 	if !loaded || forceReFetch {
-		secret, err = awsSecretsManagerPlugin.fetchLatestCredentials(hostInfo, props)
+		secret, err = awsSecretsManagerPlugin.fetchLatestCredentials(hostInfo, props, signingCredentials)
 
 		if err == nil {
 			fetched = true
-			SecretsCache.Put(awsSecretsManagerPlugin.SecretsCacheKey, secret, awsSecretsManagerPlugin.secretExpirationTime)
+			SecretsCache.Put(cacheKey, secret, awsSecretsManagerPlugin.secretExpirationTime)
 		} else {
 			slog.Error(error_util.GetMessage("AwsSecretsManagerConnectionPlugin.failedToFetchDbCredentials"))
 			telemetryCtx.SetSuccess(false)
@@ -335,7 +347,8 @@ func (awsSecretsManagerPlugin *AwsSecretsManagerPlugin) updateSecrets(
 
 func (awsSecretsManagerPlugin *AwsSecretsManagerPlugin) fetchLatestCredentials(
 	hostInfo *host_info_util.HostInfo,
-	props *utils.RWMap[string, string]) (AwsRdsSecrets, error) {
+	props *utils.RWMap[string, string],
+	signingCredentials auth_helpers.SigningCredentials) (AwsRdsSecrets, error) {
 	slog.Debug(error_util.GetMessage("AwsSecretsManagerConnectionPlugin.fetchingLatestCredentials"))
 
 	secret, err := getRdsSecretFromAwsSecretsManager(
@@ -345,6 +358,7 @@ func (awsSecretsManagerPlugin *AwsSecretsManagerPlugin) fetchLatestCredentials(
 		string(awsSecretsManagerPlugin.region),
 		awsSecretsManagerPlugin.secretUsernameKey,
 		awsSecretsManagerPlugin.secretPasswordKey,
-		awsSecretsManagerPlugin.awsSecretsManagerClientProvider)
+		awsSecretsManagerPlugin.awsSecretsManagerClientProvider,
+		signingCredentials)
 	return secret, err
 }

@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/#semantic-versioning-200).
 
+## [Unreleased]
+### :bug: Fixed
+* Scope a cached secret to the AWS credentials that read it, so a connection reading with different credentials does its own read.
+
+### :crab: Changed
+* `NewAwsSecretsManagerClientProvider` takes the resolved credentials the client reads the secret with, rather than resolving them itself.
+
 ## [1.2.2] - 2026-12-15
 ### :bug: Fixed
 * `secretsManagerRegion` was computed and then discarded when the secret was given as a plain name rather than an ARN, so the plugin built its Secrets Manager client with no region instead of the default `us-east-1` ([PR #613](https://github.com/aws/aws-advanced-go-wrapper/pull/613)).

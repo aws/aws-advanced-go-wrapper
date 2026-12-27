@@ -153,7 +153,8 @@ func (f *FederatedAuthPlugin) connectInternal(
 		return nil, error_util.NewGenericAwsWrapperError(error_util.GetMessage("FederatedAuthPlugin.unableToDetermineRegion", property_util.IAM_REGION.Name))
 	}
 
-	cacheKey := auth_helpers.GetCacheKey(
+	cacheKey := auth_helpers.GetIdentityCacheKey(
+		credentialsIdentity(props),
 		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.DB_USER),
 		host,
 		port,
@@ -182,6 +183,22 @@ func (f *FederatedAuthPlugin) connectInternal(
 		return connectFunc(props)
 	}
 	return result, err
+}
+
+// credentialsIdentity returns the properties that select the identity the token is signed with: the
+// identity provider the user signs in to, who they sign in as, and the role the assertion is
+// exchanged for. The credentials those properties produce are not resolved here, because signing in
+// to the identity provider again is the work a cached token exists to avoid.
+func credentialsIdentity(props *utils.RWMap[string, string]) []string {
+	return []string{
+		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.IDP_ENDPOINT),
+		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.IDP_PORT),
+		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.RELAYING_PARTY_ID),
+		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.IDP_USERNAME),
+		auth_helpers.HashCacheKeySecret(property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.IDP_PASSWORD)),
+		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.IAM_ROLE_ARN),
+		property_util.GetVerifiedWrapperPropertyValue[string](props, property_util.IAM_IDP_ARN),
+	}
 }
 
 func (f *FederatedAuthPlugin) updateAuthenticationToken(

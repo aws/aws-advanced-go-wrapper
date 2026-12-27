@@ -51,6 +51,26 @@ func resetAwsCredProviderHandler() {
 	auth_helpers.SetAwsCredentialsProviderHandler(nil)
 }
 
+// TestAwsCredentials are the credentials the auth plugin tests sign with, so that a test can work out
+// the identity its cache key is scoped to.
+var TestAwsCredentials = aws.Credentials{
+	AccessKeyID:     "test-access-key",
+	SecretAccessKey: "test-secret-key",
+	Source:          "test",
+}
+
+// UseTestAwsCredentials makes every connection in the test resolve TestAwsCredentials, instead of
+// walking the credentials provider chain of whatever machine the test runs on.
+func UseTestAwsCredentials(t *testing.T) {
+	UseAwsCredentials(t, TestAwsCredentials)
+}
+
+// UseAwsCredentials makes every connection in the test resolve the given credentials.
+func UseAwsCredentials(t *testing.T, creds aws.Credentials) {
+	auth_helpers.SetAwsCredentialsProviderHandler(&mockCredentialsProviderHandler{provider: &staticProvider{creds: creds}})
+	t.Cleanup(resetAwsCredProviderHandler)
+}
+
 func Test_GetAwsCredentialsProvider_WithCustomHandler(t *testing.T) {
 	resetAwsCredProviderHandler()
 
