@@ -21,6 +21,7 @@ import com.github.dockerjava.api.command.ExecCreateCmd;
 import com.github.dockerjava.api.command.ExecCreateCmdResponse;
 import com.github.dockerjava.api.command.InspectContainerResponse;
 import com.github.dockerjava.api.exception.DockerException;
+import integration.host.DatabaseEngine;
 import integration.host.TestInstanceInfo;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.BindMode;
@@ -40,11 +41,15 @@ import org.testcontainers.utility.MountableFile;
 import org.testcontainers.utility.TestEnvironment;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class ContainerHelper {
 
@@ -60,6 +65,10 @@ public class ContainerHelper {
 
   private static final String PERFORMANCE_TEST_TAG = "-tags=performance";
   private static final String PERFORMANCE_TEST_FILTER = "^TestPerformance";
+
+  private static final String TARGET_DRIVER_ENV_VAR = "TARGET_DRIVER";
+  private static final String BUN_PG_TARGET_DRIVER = "bunpg";
+  private static final String DEFAULT_TARGET_DRIVER_NAME = "default";
 
   public Long runCmd(GenericContainer<?> container, String... cmd)
       throws IOException, InterruptedException {
@@ -79,7 +88,35 @@ public class ContainerHelper {
     return exitCode;
   }
 
-  public void runTest(GenericContainer<?> container, boolean isPerformanceTest)
+  /**
+   * The TARGET_DRIVER values to run the Go test suite under, in the order they run.
+   * An empty value leaves the tests on the engine's default target driver.
+   * PostgreSQL supports two target drivers, so its suite runs once over each and a
+   * default run covers both without anything being set by hand; MySQL supports one.
+   * A performance run stays on the default, since repeating a multi-hour benchmark
+   * per target driver measures the same wrapper code. An exported TARGET_DRIVER
+   * narrows the run to that one value, so debugging a failure on one target driver
+   * does not have to pay for the other.
+   */
+  private static List<String> targetDrivers(DatabaseEngine engine, boolean isPerformanceTest) {
+    final String requestedTargetDriver = System.getenv(TARGET_DRIVER_ENV_VAR);
+    if (!StringUtils.isNullOrEmpty(requestedTargetDriver)) {
+      return Collections.singletonList(requestedTargetDriver);
+    }
+    if (engine != DatabaseEngine.PG || isPerformanceTest) {
+      return Collections.singletonList("");
+    }
+    return Arrays.asList("", BUN_PG_TARGET_DRIVER);
+  }
+
+  /**
+   * Runs every test in aws-advanced-go-wrapper/.test/test_framework/container once
+   * per target driver the engine supports, and fails if any of those runs failed.
+   * Each run is prefixed with {@code env TARGET_DRIVER=...}, which the Go tests read
+   * to pick the wrapper driver they open, so one test container and one database
+   * cluster cover every target driver.
+   */
+  public void runTest(GenericContainer<?> container, boolean isPerformanceTest, DatabaseEngine engine)
       throws IOException, InterruptedException {
     System.out.println("==== Container console feed ==== >>>>");
     Consumer<OutputFrame> consumer = new ConsoleConsumer(true);
@@ -94,20 +131,33 @@ public class ContainerHelper {
         }
     }
 
-
-    Long exitCode;
-    exitCode = execInContainer(container, "/app/.test/", consumer, "go", "env", "-w", "GOPROXY=direct");
+    final List<String> testCmd = new ArrayList<>(Arrays.asList("go", "test", "-timeout", timeout));
     if (isPerformanceTest) {
-      exitCode = execInContainer(container, "/app/.test/", consumer, "go", "test", "-timeout", timeout, PERFORMANCE_TEST_TAG, "-run", PERFORMANCE_TEST_FILTER,  "-v", "./test_framework/container/tests...");
-    } else if (filter != null) {
-      exitCode = execInContainer(container, "/app/.test/", consumer, "go", "test", "-timeout", timeout, "-v", "./test_framework/container/tests...", "-run", filter);
-    } else {
-      // Run all tests located in aws-advanced-go-wrapper/.test/test_framework/container.
-      exitCode = execInContainer(container, "/app/.test/", consumer, "go", "test", "-timeout", timeout, "-v", "./test_framework/container/tests...");
+      testCmd.addAll(Arrays.asList(PERFORMANCE_TEST_TAG, "-run", PERFORMANCE_TEST_FILTER));
+    }
+    testCmd.addAll(Arrays.asList("-v", "./test_framework/container/tests..."));
+    if (!isPerformanceTest && filter != null) {
+      testCmd.addAll(Arrays.asList("-run", filter));
+    }
+
+    execInContainer(container, "/app/.test/", consumer, "go", "env", "-w", "GOPROXY=direct");
+
+    final List<String> failedTargetDrivers = new ArrayList<>();
+    for (String targetDriver : targetDrivers(engine, isPerformanceTest)) {
+      final String targetDriverName = targetDriver.isEmpty() ? DEFAULT_TARGET_DRIVER_NAME : targetDriver;
+      System.out.println("==== Running the test suite with target driver: " + targetDriverName + " ====");
+
+      final List<String> cmd = new ArrayList<>(Arrays.asList("env", TARGET_DRIVER_ENV_VAR + "=" + targetDriver));
+      cmd.addAll(testCmd);
+
+      final Long exitCode = execInContainer(container, "/app/.test/", consumer, cmd.toArray(new String[0]));
+      if (exitCode == null || exitCode != 0) {
+        failedTargetDrivers.add(targetDriverName);
+      }
     }
 
     System.out.println("==== Container console feed ==== <<<<");
-    assertEquals(0, exitCode, "Some tests failed.");
+    assertTrue(failedTargetDrivers.isEmpty(), "Some tests failed. Target drivers: " + failedTargetDrivers);
   }
 
   public void debugTest(GenericContainer<?> container)
@@ -182,6 +232,7 @@ public class ContainerHelper {
         .withFileSystemBind("../../../okta", "/app/okta", BindMode.READ_ONLY)
         .withFileSystemBind("../../../custom-endpoint", "/app/custom-endpoint", BindMode.READ_ONLY)
         .withFileSystemBind("../../../pgx-driver", "/app/pgx-driver", BindMode.READ_ONLY)
+        .withFileSystemBind("../../../bun-pg-driver", "/app/bun-pg-driver", BindMode.READ_ONLY)
         .withFileSystemBind("../../../mysql-driver", "/app/mysql-driver", BindMode.READ_ONLY)
         .withFileSystemBind("../../../iam", "/app/iam", BindMode.READ_ONLY)
         .withFileSystemBind("../../../federated-auth", "/app/federated-auth", BindMode.READ_ONLY)

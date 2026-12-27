@@ -22,29 +22,61 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/driver_infrastructure"
 	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/property_util"
+	bun_pg_driver "github.com/aws/aws-advanced-go-wrapper/bun-pg-driver"
 	mysql_driver "github.com/aws/aws-advanced-go-wrapper/mysql-driver"
 	pgx_driver "github.com/aws/aws-advanced-go-wrapper/pgx-driver"
 )
 
-func OpenDb(engine DatabaseEngine, dsn string) (*sql.DB, error) {
+// BUN_PG_TARGET_DRIVER is the TARGET_DRIVER value that selects bun's pgdriver.
+const BUN_PG_TARGET_DRIVER = "bunpg"
+
+// TargetDriverCode returns the registered wrapper driver name the tests open for
+// the engine. PostgreSQL has two supported target drivers, so the engine on its
+// own does not say which one a test environment exercises; TARGET_DRIVER picks
+// between them and is ignored for MySQL, which has only one.
+func TargetDriverCode(engine DatabaseEngine) (string, error) {
 	switch engine {
 	case PG:
-		return sql.Open("awssql-pgx", dsn)
+		if os.Getenv("TARGET_DRIVER") == BUN_PG_TARGET_DRIVER {
+			return driver_infrastructure.AWS_BUN_PG_DRIVER_CODE, nil
+		}
+		return driver_infrastructure.AWS_PGX_DRIVER_CODE, nil
 	case MYSQL:
-		return sql.Open("awssql-mysql", dsn)
+		return driver_infrastructure.AWS_MYSQL_DRIVER_CODE, nil
 	}
-	return nil, fmt.Errorf("unknown engine %s", engine)
+	return "", fmt.Errorf("unknown engine %s", engine)
 }
 
+// OpenDb opens a database handle over the engine's target driver, naming that
+// driver in the run output. A passing result is not attributable without it,
+// since PostgreSQL has two target drivers and neither the wrapper nor the
+// harness logs the prepared DSN that would distinguish them.
+func OpenDb(engine DatabaseEngine, dsn string) (*sql.DB, error) {
+	code, err := TargetDriverCode(engine)
+	if err != nil {
+		return nil, err
+	}
+	slog.Info(fmt.Sprintf("Opening a database handle with target driver '%s'.", code))
+	return sql.Open(code, dsn)
+}
+
+// NewWrapperDriver returns the wrapper driver the tests open for the engine,
+// which for PostgreSQL is bun's pgdriver when TARGET_DRIVER selects it.
 func NewWrapperDriver(engine DatabaseEngine) driver.Driver {
 	switch engine {
 	case PG:
+		if os.Getenv("TARGET_DRIVER") == BUN_PG_TARGET_DRIVER {
+			return &bun_pg_driver.BunPgDriver{}
+		}
 		return &pgx_driver.PgxDriver{}
 	case MYSQL:
 		return &mysql_driver.MySQLDriver{}

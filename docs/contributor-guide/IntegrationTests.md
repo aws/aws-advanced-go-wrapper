@@ -89,6 +89,14 @@ If the environment variable `REUSE_RDS_DB` is set to true, the integration tests
 | `TIMEOUT`                 | The maximum amount of time for all tests to complete execution.                                                                                    | `30m`, `2h`                     | `60m`                                                                             |
 | `FILTER`                  | Regex pattern to selectively run specific tests. When set, only tests matching the pattern will execute. Supports standard Go test regex patterns. | `Iam`, `^TestBasicConnectivity` | By default, this value is unset and all integration tests run.                    |
 
+#### Target drivers
+
+A PostgreSQL test environment runs the whole suite twice, once over pgx and once over bun's `pgdriver`, since the wrapper supports both as target drivers.
+The test runner sets `TARGET_DRIVER` for each of those runs, so covering both takes no configuration, and the run output names the target driver each pass used.
+A MySQL environment runs the suite once, and a performance run stays on the engine's default target driver.
+Export `TARGET_DRIVER=bunpg` to narrow a run to bun's `pgdriver`, which is worth doing when you are debugging a failure there and do not want to wait for the pgx pass first.
+Running `go test` directly, outside the test runner, opens pgx for PostgreSQL unless you export the same variable.
+
 ### Standard Integration Tests
 
 These integration tests are focused on testing connection strings against a local database inside a Docker container.
