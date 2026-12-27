@@ -223,7 +223,12 @@ func (b *BlueGreenStatusProvider) UpdatePhase(role driver_infrastructure.BlueGre
 		return
 	}
 
-	if !latestInterimPhase.IsZero() && interimStatus.phase.GetPhase() < latestInterimPhase.GetPhase() {
+	// Only roll back based on TARGET, ignore NOT_CREATED (unreadable or absent status), and never roll back after COMPLETED.
+	if role == driver_infrastructure.TARGET &&
+		!latestInterimPhase.IsZero() &&
+		interimStatus.phase != driver_infrastructure.NOT_CREATED &&
+		b.latestStatusPhase != driver_infrastructure.COMPLETED &&
+		interimStatus.phase.GetPhase() < latestInterimPhase.GetPhase() {
 		b.rollback = true
 		slog.Debug(error_util.GetMessage("BlueGreenDeployment.rollback", b.bgdId))
 	}
