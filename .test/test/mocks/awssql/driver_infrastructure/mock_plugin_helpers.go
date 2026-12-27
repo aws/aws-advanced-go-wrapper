@@ -386,6 +386,20 @@ func (mr *MockPluginServiceMockRecorder) GetDialect() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDialect", reflect.TypeOf((*MockPluginService)(nil).GetDialect))
 }
 
+// GetSqlDialect mocks base method.
+func (m *MockPluginService) GetSqlDialect() utils.SqlDialect {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetSqlDialect")
+	ret0, _ := ret[0].(utils.SqlDialect)
+	return ret0
+}
+
+// GetSqlDialect indicates an expected call of GetSqlDialect.
+func (mr *MockPluginServiceMockRecorder) GetSqlDialect() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetSqlDialect", reflect.TypeOf((*MockPluginService)(nil).GetSqlDialect))
+}
+
 // GetHostInfoByStrategy mocks base method.
 func (m *MockPluginService) GetHostInfoByStrategy(arg0 host_info_util.HostRole, arg1 string, arg2 []*host_info_util.HostInfo) (*host_info_util.HostInfo, error) {
 	m.ctrl.T.Helper()

@@ -65,8 +65,8 @@ func (d *DefaultPlugin) Execute(
 		return
 	}
 
-	opensTransaction, closesTransaction := utils.GetTransactionBoundary(
-		methodName, pluginService.GetLastSqlAnalysis(), methodArgs...)
+	opensTransaction, closesTransaction := utils.GetTransactionBoundaryForDialect(
+		pluginService.GetSqlDialect(), methodName, pluginService.GetLastSqlAnalysis(), methodArgs...)
 	if opensTransaction {
 		pluginService.SetInTransaction(true)
 	} else if closesTransaction {

@@ -35,6 +35,7 @@ import (
 	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/plugin_helpers"
 	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/plugins"
 	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/services"
+	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/utils"
 	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/utils/telemetry"
 	mysql_driver "github.com/aws/aws-advanced-go-wrapper/mysql-driver"
 	"github.com/golang/mock/gomock"
@@ -407,6 +408,7 @@ func TestMethodInvokedOnOldConnection(t *testing.T) {
 	}).AnyTimes()
 	mockPluginService.EXPECT().UpdateState(gomock.Any(), gomock.Any()).AnyTimes()
 	mockPluginService.EXPECT().GetLastSqlAnalysis().Return(nil).AnyTimes()
+	mockPluginService.EXPECT().GetSqlDialect().Return(utils.MySQLSqlDialect).AnyTimes()
 	mockPluginService.EXPECT().SetCurrentTx(gomock.Any()).AnyTimes()
 	mockPluginService.EXPECT().SetInTransaction(gomock.Any()).AnyTimes()
 

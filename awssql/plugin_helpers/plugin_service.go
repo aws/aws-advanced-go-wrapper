@@ -93,6 +93,15 @@ func (p *PluginServiceImpl) CreateHostListProvider(props *utils.RWMap[string, st
 	return p.GetDialect().GetHostListProviderSupplier()(props, p.originalDsn, p.servicesContainer)
 }
 
+// GetSqlDialect reports the lexical SQL rules of the database in use, so statement splitting follows
+// the engine rather than one shared rule set.
+func (p *PluginServiceImpl) GetSqlDialect() utils.SqlDialect {
+	if provider, ok := p.dialect.(driver_infrastructure.SqlDialectProvider); ok {
+		return provider.GetSqlDialect()
+	}
+	return utils.MySQLSqlDialect
+}
+
 func (p *PluginServiceImpl) GetDialect() driver_infrastructure.DatabaseDialect {
 	return p.dialect
 }
@@ -604,7 +613,7 @@ func (p *PluginServiceImpl) UpdateState(sql string, methodArgs ...any) {
 	var schema, catalog string
 	var transactionIsolation driver_infrastructure.TransactionIsolationLevel
 
-	statements := utils.GetSeparateSqlStatements(query)
+	statements := utils.GetSeparateSqlStatementsForDialect(query, p.GetSqlDialect())
 	p.lastSqlAnalysis.Store(utils.AnalyzeStatements(query, statements))
 	for i := len(statements) - 1; i >= 0 && !updateAutoCommitOk && !updateReadOnlyOk && !updateSchemaOk && !updateCatalogOk && !updateTransactionIsolationOk; i-- {
 		autoCommit, updateAutoCommitOk = p.dialect.DoesStatementSetAutoCommit(statements[i])

@@ -34,6 +34,11 @@ func (p *PgDatabaseDialect) GetDialectUpdateCandidates() []string {
 	return []string{GLOBAL_AURORA_PG_DIALECT, AURORA_PG_DIALECT, RDS_PG_MULTI_AZ_CLUSTER_DIALECT, RDS_PG_DIALECT}
 }
 
+// GetSqlDialect returns the PostgreSQL lexical rules.
+func (p *PgDatabaseDialect) GetSqlDialect() utils.SqlDialect {
+	return utils.PostgreSQLSqlDialect
+}
+
 func (p *PgDatabaseDialect) GetDefaultPort() int {
 	return 5432
 }

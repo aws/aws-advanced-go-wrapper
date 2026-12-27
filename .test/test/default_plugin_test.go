@@ -39,6 +39,7 @@ func setupDefaultPluginMocks(ctrl *gomock.Controller) (*mock_driver_infrastructu
 	mockContainer := mock_driver_infrastructure.NewMockServicesContainer(ctrl)
 	mockContainer.EXPECT().GetPluginService().Return(mockPluginService).AnyTimes()
 	mockPluginService.EXPECT().GetLastSqlAnalysis().Return(nil).AnyTimes()
+	mockPluginService.EXPECT().GetSqlDialect().Return(utils.MySQLSqlDialect).AnyTimes()
 	return mockPluginService, mockContainer
 }
 
@@ -120,6 +121,7 @@ func TestDefaultPlugin_Execute_UsesLastSqlAnalysis(t *testing.T) {
 	// so SetInTransaction(true) shows the plugin used the stored result instead of reparsing.
 	query := "select 1"
 	mockPluginService.EXPECT().GetCurrentConnection().Return(mockConn).Times(1)
+	mockPluginService.EXPECT().GetSqlDialect().Return(utils.MySQLSqlDialect).AnyTimes()
 	mockPluginService.EXPECT().GetLastSqlAnalysis().
 		Return(&utils.SqlStatementAnalysis{Query: query, OpensTransaction: true}).Times(1)
 	mockPluginService.EXPECT().SetInTransaction(true).Times(1)

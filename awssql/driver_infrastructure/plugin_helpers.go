@@ -45,6 +45,7 @@ type HostListProviderService interface {
 
 type PluginService interface {
 	GetCurrentConnection() driver.Conn
+	GetSqlDialect() utils.SqlDialect
 	GetCurrentConnectionRef() *driver.Conn
 	SetCurrentConnection(conn driver.Conn, hostInfo *host_info_util.HostInfo, skipNotificationForThisPlugin ConnectionPlugin) error
 	GetInitialConnectionHostInfo() *host_info_util.HostInfo
