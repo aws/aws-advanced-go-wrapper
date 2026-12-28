@@ -17,7 +17,6 @@
 package property_util
 
 import (
-	"net/url"
 	"regexp"
 	"strings"
 
@@ -30,6 +29,7 @@ var SENSITIVE_PROPERTIES = map[string]struct{}{
 }
 
 var pgxKeywordValueRegexp *regexp.Regexp
+var queryParamRegexp *regexp.Regexp
 
 func init() {
 	var keys []string
@@ -37,6 +37,9 @@ func init() {
 		keys = append(keys, regexp.QuoteMeta(k))
 	}
 	pgxKeywordValueRegexp = regexp.MustCompile(`\b(` + strings.Join(keys, "|") + `)\s*=\s*('(?:[^'\\]|\\.)*'|[^\s]*)`)
+  // The (^|[&;]) anchor keeps the alternation from matching inside a longer key
+  // such as myPassword, and ';' counts as a separator.
+  queryParamRegexp = regexp.MustCompile(`(^|[&;])((?:` + strings.Join(keys, "|") + `)=)[^&;]*`)
 }
 
 func maskSensitiveInfoFromPgxKeywordValue(dsn string) string {
@@ -90,29 +93,15 @@ func maskSensitiveInfoFromPgxUrl(dsn string) string {
 	return strings.ReplaceAll(masked, "%2A%2A%2A", "***")
 }
 
-// maskSensitiveQueryParams masks the values of the sensitive parameters in the query string and
-// leaves everything else alone. It works on the raw string because a DSN whose credentials do not
-// parse cannot be handed to url.Parse either.
+// maskSensitiveQueryParams masks sensitive query parameter values on the
+// raw query text, leaving order and encoding as written, so a malformed
+// escape or ';' separator still masks instead of returning unchanged.
 func maskSensitiveQueryParams(dsn string) string {
-	parts := strings.SplitN(dsn, "?", 2)
-	if len(parts) != 2 {
-		return dsn
-	}
-	values, err := url.ParseQuery(parts[1])
-	if err != nil {
-		return dsn
-	}
-	changed := false
-	for key := range SENSITIVE_PROPERTIES {
-		if _, ok := values[key]; ok {
-			values.Set(key, "***")
-			changed = true
-		}
-	}
-	if !changed {
-		return dsn
-	}
-	return parts[0] + "?" + values.Encode()
+  base, query, found := strings.Cut(dsn, "?")
+  if !found {
+    return dsn
+  }
+  return base + "?" + queryParamRegexp.ReplaceAllString(query, `${1}${2}***`)
 }
 
 var mysqlDsnRegexp = regexp.MustCompile(`^([^:@]+):(.*)@((?:tcp|udp|unix)?\()`)
