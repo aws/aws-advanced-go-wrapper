@@ -61,7 +61,7 @@ func TestMaskSensitiveInfoFromDsn_PgxUrl(t *testing.T) {
 	assert.False(t, strings.Contains(maskedDsn, "somePassword"))
 	assert.False(t, strings.Contains(maskedDsn, "myIdpPassword"))
 
-	dsnWithNoPassWithIdpPassword := "postgres://@mydatabase.cluster-xyz.us-east-2.rds.amazonaws.com:5432/pgx_test?sslmode=disable&foo=bar&idpPassword=myIdpPassword"
+dsnWithNoPassWithIdpPassword :=  "postgres://@mydatabase.cluster-xyz.us-east-2.rds.amazonaws.com:5432/pgx_test?sslmode=disable&foo=bar&idpPassword=myIdpPassword"
 	maskedDsn = property_util.MaskSensitiveInfoFromDsn(dsnWithNoPassWithIdpPassword)
 	assert.False(t, strings.Contains(maskedDsn, "myIdpPassword"))
 
@@ -218,6 +218,26 @@ func TestMaskSensitiveInfoFromDsn_PgxUrl_Unparsable(t *testing.T) {
 		{"postgres://myHost/myDb", "postgres://myHost/myDb"},
 	}
 
+	for _, tt := range tests {
+		assert.Equal(t, tt.expected, property_util.MaskSensitiveInfoFromDsn(tt.dsn))
+	}
+}
+
+// A query string url.ParseQuery rejects - a malformed percent escape, or a ';' separator - used to
+// come back unchanged from maskSensitiveQueryParams, sensitive parameter and all. The substitution
+// now runs on the raw text, so those DSNs mask like any other and the rest of the query, order and
+// encoding included, is left as the caller wrote it.
+func TestMaskSensitiveInfoFromDsn_QueryParams_UnparsableQuery(t *testing.T) {
+	tests := []struct {
+		dsn      string
+		expected string
+	}{
+		{"postgres://someUser:somePassword@myHost:5432/myDb?idpPassword=qp%zzSecret&sslmode=disable", "postgres://someUser:***@myHost:5432/myDb?idpPassword=***&sslmode=disable"},
+		{"postgres://someUser:somePassword@myHost:5432/myDb?sslmode=disable;idpPassword=qp55Secret", "postgres://someUser:***@myHost:5432/myDb?sslmode=disable;idpPassword=***"},
+		{"someUser:somePassword@tcp(myHost:3306)/myDatabase?foo=bar;idpPassword=myIdpPassword", "someUser:***@tcp(myHost:3306)/myDatabase?foo=bar;idpPassword=***"},
+		{"postgres://someUser:somePassword@myHost:5432/myDb?myPassword=notSensitive&sslmode=disable", "postgres://someUser:***@myHost:5432/myDb?myPassword=notSensitive&sslmode=disable"},
+		{"postgres://someUser:somePassword@myHost:5432/myDb?z=last%20value&idpPassword=qp55Secret&a=first", "postgres://someUser:***@myHost:5432/myDb?z=last%20value&idpPassword=***&a=first"},
+	}
 	for _, tt := range tests {
 		assert.Equal(t, tt.expected, property_util.MaskSensitiveInfoFromDsn(tt.dsn))
 	}
