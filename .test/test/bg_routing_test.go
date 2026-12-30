@@ -18,6 +18,7 @@ package test
 
 import (
 	"context"
+	"database/sql/driver"
 	"errors"
 	"strings"
 	"testing"
@@ -150,6 +151,34 @@ func TestSubstituteConnectRoutingApply(t *testing.T) {
 		require.NotNil(t, err, "Should return ip connect error")
 		assert.Equal(t, "ip connect", err.Error(), "Should return ip connect error")
 		assert.NotNil(t, conn, "Should create a connection")
+	})
+
+	t.Run("SubstituteHostIsIpPreservesIamHost", func(t *testing.T) {
+		substituteHostIp, _ := host_info_util.NewHostInfoBuilder().
+			SetHost("12.34.56.78").
+			SetPort(5432).
+			Build()
+		greenHost, _ := host_info_util.NewHostInfoBuilder().
+			SetHost("green.cluster-abc.us-east-1.rds.amazonaws.com").
+			SetPort(5432).
+			Build()
+		mockPluginService := mock_driver_infrastructure.NewMockPluginService(ctrl)
+		mockPluginService.EXPECT().Connect(substituteHostIp, gomock.Any(), nil).DoAndReturn(
+			func(_ *host_info_util.HostInfo, props *utils.RWMap[string, string], _ driver_infrastructure.ConnectionPlugin) (driver.Conn, error) {
+				got, ok := props.Get(property_util.IAM_HOST.Name)
+				assert.True(t, ok)
+				assert.Equal(t, greenHost.GetHost(), got)
+				return mockDriverConn, nil
+			})
+
+		props := utils.NewRWMap[string, string]()
+		routing := bg.NewSubstituteConnectRouting(hostAndPort, role, substituteHostIp, []*host_info_util.HostInfo{greenHost}, nil)
+		conn, err := routing.Apply(nil, hostInfo, props, true, mockPluginService)
+		require.NoError(t, err)
+		assert.NotNil(t, conn)
+		// Original caller props must not be mutated.
+		_, mutated := props.Get(property_util.IAM_HOST.Name)
+		assert.False(t, mutated)
 	})
 
 	t.Run("IamNotInUse", func(t *testing.T) {

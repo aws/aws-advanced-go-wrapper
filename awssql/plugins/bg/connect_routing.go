@@ -59,7 +59,18 @@ type SubstituteConnectRouting struct {
 func (r *SubstituteConnectRouting) Apply(plugin driver_infrastructure.ConnectionPlugin, _ *host_info_util.HostInfo, props *utils.RWMap[string, string],
 	_ bool, pluginService driver_infrastructure.PluginService) (driver.Conn, error) {
 	if utils.IsIP(r.substituteHostInfo.GetHost()) {
-		return pluginService.Connect(r.substituteHostInfo, props, plugin)
+		connectProps := props
+		if len(r.iamHosts) > 0 && r.iamHosts[0] != nil && !utils.IsIP(r.iamHosts[0].GetHost()) {
+			if props == nil {
+				connectProps = utils.NewRWMap[string, string]()
+			} else if iamHost, ok := props.Get(property_util.IAM_HOST.Name); !ok || iamHost == "" {
+				connectProps = utils.NewRWMapFromCopy(props)
+			}
+			if iamHost, ok := connectProps.Get(property_util.IAM_HOST.Name); !ok || iamHost == "" {
+				connectProps.Put(property_util.IAM_HOST.Name, r.iamHosts[0].GetHost())
+			}
+		}
+		return pluginService.Connect(r.substituteHostInfo, connectProps, plugin)
 	}
 
 	iamInUse := pluginService.IsPluginInUse(driver_infrastructure.IAM_PLUGIN_CODE)
