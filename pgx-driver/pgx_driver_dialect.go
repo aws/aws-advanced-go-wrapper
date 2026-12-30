@@ -57,7 +57,10 @@ func NewPgxDriverDialect() *PgxDriverDialect {
 }
 
 func (p PgxDriverDialect) IsDialect(driver driver.Driver) bool {
-	return PGX_DRIVER_CLASS_NAME == reflect.TypeOf(driver).String() || "*"+PGX_DRIVER_CLASS_NAME == reflect.TypeOf(driver).String()
+	driverType := reflect.TypeOf(driver).String()
+	hostAddrType := reflect.TypeOf(hostAddrPgxDriver{}).String()
+	return PGX_DRIVER_CLASS_NAME == driverType || "*"+PGX_DRIVER_CLASS_NAME == driverType ||
+		hostAddrType == driverType || "*"+hostAddrType == driverType
 }
 
 func (p PgxDriverDialect) GetAllowedOnConnectionMethodNames() []string {
@@ -104,6 +107,21 @@ func (p PgxDriverDialect) RegisterDriver() {
 
 func (p PgxDriverDialect) PrepareDsn(properties map[string]string, hostInfo *host_info_util.HostInfo) string {
 	var builder strings.Builder
+	dialIP := ""
+	tlsHost := ""
+	if !hostInfo.IsNil() && utils.IsIP(hostInfo.Host) {
+		if _, hasHostAddr := properties["hostaddr"]; !hasHostAddr {
+			if iamHost := properties[property_util.IAM_HOST.Name]; iamHost != "" && !utils.IsIP(iamHost) {
+				tlsHost = iamHost
+				dialIP = hostInfo.Host
+			} else if origHost := properties[property_util.HOST.Name]; origHost != "" && !utils.IsIP(origHost) {
+				tlsHost = origHost
+				dialIP = hostInfo.Host
+			}
+		}
+	}
+
+	wroteHost := false
 	copyProps := property_util.RemoveInternalAwsWrapperProperties(properties)
 	for k, v := range copyProps {
 		if slices.Contains(pgxPersistingProperties, k) || !property_util.ALL_WRAPPER_PROPERTIES[k] {
@@ -115,10 +133,27 @@ func (p PgxDriverDialect) PrepareDsn(properties map[string]string, hostInfo *hos
 				value = strconv.Itoa(hostInfo.Port)
 			}
 			if k == property_util.HOST.Name && !hostInfo.IsNil() {
-				value = hostInfo.Host
+				wroteHost = true
+				if tlsHost != "" {
+					value = tlsHost
+				} else {
+					value = hostInfo.Host
+				}
 			}
 			fmt.Fprintf(&builder, "%s=%s", k, value)
 		}
+	}
+	if dialIP != "" {
+		if !wroteHost {
+			if builder.Len() != 0 {
+				builder.WriteString(" ")
+			}
+			fmt.Fprintf(&builder, "%s=%s", property_util.HOST.Name, tlsHost)
+		}
+		if builder.Len() != 0 {
+			builder.WriteString(" ")
+		}
+		fmt.Fprintf(&builder, "hostaddr=%s", dialIP)
 	}
 	return builder.String()
 }

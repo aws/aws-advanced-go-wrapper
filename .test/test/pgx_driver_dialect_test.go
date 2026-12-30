@@ -28,10 +28,12 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/host_info_util"
 	"github.com/aws/aws-advanced-go-wrapper/awssql/v2/property_util"
 	pgx_driver "github.com/aws/aws-advanced-go-wrapper/pgx-driver"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPrepareDsn(t *testing.T) {
@@ -57,6 +59,63 @@ func TestPrepareDsn(t *testing.T) {
 	assert.True(t, strings.Contains(dsn, fmt.Sprintf("%s=dbName", property_util.DATABASE.Name)))
 	assert.False(t, strings.Contains(dsn, fmt.Sprintf("%s=test", property_util.PLUGINS.Name)))
 	assert.False(t, strings.Contains(dsn, "monitor-user"))
+}
+
+func TestPrepareDsn_PreservesHostnameForIPSubstitution(t *testing.T) {
+	driverDialect := &pgx_driver.PgxDriverDialect{}
+	ipHost, err := host_info_util.NewHostInfoBuilder().SetHost("10.0.1.25").SetPort(5432).Build()
+	require.NoError(t, err)
+
+	t.Run("uses iamHost for TLS verification and hostaddr for dial IP", func(t *testing.T) {
+		props := map[string]string{
+			property_util.USER.Name:     "postgres",
+			property_util.HOST.Name:     "blue.cluster-abc.us-east-1.rds.amazonaws.com",
+			property_util.PORT.Name:     "5432",
+			property_util.DATABASE.Name: "app",
+			property_util.IAM_HOST.Name: "green.cluster-abc.us-east-1.rds.amazonaws.com",
+			"sslmode":                   "verify-full",
+		}
+		dsn := driverDialect.PrepareDsn(props, ipHost)
+		assert.Contains(t, dsn, "host=green.cluster-abc.us-east-1.rds.amazonaws.com")
+		assert.Contains(t, dsn, "hostaddr=10.0.1.25")
+		cfg, parseErr := pgconn.ParseConfig(dsn)
+		require.NoError(t, parseErr)
+		assert.Equal(t, "green.cluster-abc.us-east-1.rds.amazonaws.com", cfg.Host)
+		require.NotNil(t, cfg.TLSConfig)
+		assert.Equal(t, "green.cluster-abc.us-east-1.rds.amazonaws.com", cfg.TLSConfig.ServerName)
+	})
+
+	t.Run("falls back to original host property when iamHost is unset", func(t *testing.T) {
+		props := map[string]string{
+			property_util.USER.Name:     "postgres",
+			property_util.HOST.Name:     "green.cluster-abc.us-east-1.rds.amazonaws.com",
+			property_util.PORT.Name:     "5432",
+			property_util.DATABASE.Name: "app",
+			"sslmode":                   "verify-full",
+		}
+		dsn := driverDialect.PrepareDsn(props, ipHost)
+		assert.Contains(t, dsn, "host=green.cluster-abc.us-east-1.rds.amazonaws.com")
+		assert.Contains(t, dsn, "hostaddr=10.0.1.25")
+		cfg, parseErr := pgconn.ParseConfig(dsn)
+		require.NoError(t, parseErr)
+		assert.Equal(t, "green.cluster-abc.us-east-1.rds.amazonaws.com", cfg.Host)
+		require.NotNil(t, cfg.TLSConfig)
+		assert.Equal(t, "green.cluster-abc.us-east-1.rds.amazonaws.com", cfg.TLSConfig.ServerName)
+	})
+
+	t.Run("preserves explicit hostaddr", func(t *testing.T) {
+		props := map[string]string{
+			property_util.USER.Name:     "postgres",
+			property_util.HOST.Name:     "green.cluster-abc.us-east-1.rds.amazonaws.com",
+			property_util.PORT.Name:     "5432",
+			property_util.DATABASE.Name: "app",
+			"hostaddr":                  "10.0.9.9",
+			"sslmode":                   "verify-full",
+		}
+		dsn := driverDialect.PrepareDsn(props, ipHost)
+		assert.Contains(t, dsn, "host=10.0.1.25")
+		assert.Contains(t, dsn, "hostaddr=10.0.9.9")
+	})
 }
 
 func TestPgxErrorHandler(t *testing.T) {
